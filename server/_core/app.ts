@@ -11,7 +11,7 @@ import { registerScheduledRoutes } from "./scheduled";
 /**
  * Every HTTP route the application serves, without a port listener and without
  * static-file serving. `index.ts` adds Vite or the built client and listens on a
- * port; the Vercel entry (`server.ts`) exports this app as a single Function.
+ * port; the Vercel entry (`api/[...all].ts`) exports this app as a Function.
  */
 export function createApp() {
   const app = express();
