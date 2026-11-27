@@ -6,6 +6,7 @@ import { publicPlatformScript } from "./publicConfig";
 import { appRouter } from "../routers";
 import { createContext } from "./context";
 import { registerScheduledRoutes } from "./scheduled";
+import { registerIntegrationRoutes } from "../integrations";
 
 /**
  * Every HTTP route the application serves, without a port listener and without
@@ -24,6 +25,7 @@ export function createApp() {
     res.set("Cache-Control", "no-store").type("application/javascript").send(publicPlatformScript());
   });
   registerScheduledRoutes(app);
+  registerIntegrationRoutes(app);
   registerDevAuthRoutes(app);
   registerPasswordAuthRoutes(app);
   // tRPC API

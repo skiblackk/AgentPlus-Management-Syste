@@ -3,6 +3,7 @@ import { Link, Redirect, useLocation } from "wouter";
 import {
   Bell,
   Building2,
+  Cable,
   ChevronDown,
   FileText,
   FolderKanban,
@@ -56,6 +57,7 @@ const NAV: { label: string; items: { href: string; label: string; icon: ReactNod
       { href: "/services", label: "Services", icon: <Package size={16} /> },
       { href: "/reports", label: "Reports", icon: <Receipt size={16} />, permission: "finance" },
       { href: "/team", label: "Team", icon: <UsersRound size={16} />, permission: "team" },
+      { href: "/integrations", label: "Integrations", icon: <Cable size={16} />, permission: "team" },
       { href: "/admin", label: "Control room", icon: <ShieldCheck size={16} />, permission: "team" },
     ],
   },

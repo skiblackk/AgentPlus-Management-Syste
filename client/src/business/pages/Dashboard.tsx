@@ -17,7 +17,7 @@ import {
 import { trpc } from "@/lib/trpc";
 import { Donut, TrendChart, BarList, Columns } from "../charts";
 import { compactMoney, money, monthLabel, shortDate, todayIso } from "../format";
-import { Button, Card, Empty, Loading, PageHeader, Progress, StatusBadge } from "../ui";
+import { Button, Card, Empty, Loading, Progress, StatusBadge } from "../ui";
 
 const iconFor = (kind: string) => {
   if (kind.startsWith("client")) return <UserPlus size={13} />;
@@ -52,17 +52,29 @@ export default function Dashboard() {
 
   return (
     <>
-      <PageHeader
-        eyebrow={new Date().toLocaleDateString("en-SG", { weekday: "long", day: "numeric", month: "long", year: "numeric" })}
-        title="Executive overview"
-        description="Live position across revenue, clients and delivery. Every figure is read from your workspace records."
-        actions={
-          <>
-            <Link href="/reports" className="bx-btn bx-btn-outline">Open reports <ArrowUpRight size={14} /></Link>
-            <Link href="/assistant" className="bx-btn bx-btn-primary"><Sparkles size={14} /> Ask the assistant</Link>
-          </>
-        }
-      />
+      <section className="bx-dev-hero" aria-labelledby="workspace-heading">
+        <div className="bx-dev-hero-copy">
+          <div className="bx-dev-kicker"><span className="bx-live-dot" /> AGENTPLUS / DELIVERY CONTROL <span className="bx-dev-kicker-date">{new Date().toLocaleDateString("en-KE", { weekday: "long", day: "numeric", month: "long" })}</span></div>
+          <h1 id="workspace-heading">Make good work<br /><em>move forward.</em></h1>
+          <p>One clear view of the work, people and money behind your next release. Built from your live workspace records.</p>
+          <div className="bx-dev-hero-actions">
+            <Link href="/projects" className="bx-btn bx-btn-orange">Open delivery board <ArrowUpRight size={15} /></Link>
+            <Link href="/assistant" className="bx-btn bx-btn-glass"><Sparkles size={14} /> Ask AgentPlus AI</Link>
+          </div>
+        </div>
+        <div className="bx-dev-console" aria-label="Live workspace metrics">
+          <div className="bx-console-head"><span><i className="bx-live-dot" /> WORKSPACE SIGNAL</span><small>LIVE DATA</small></div>
+          <div className="bx-console-grid">
+            <div><small>ACTIVE BUILDS</small><b>{business.activeProjects.toString().padStart(2, "0")}</b><span>projects in motion</span></div>
+            <div><small>CLIENTS</small><b>{business.clients.toString().padStart(2, "0")}</b><span>relationships tracked</span></div>
+            <div><small>NEW LEADS</small><b>{business.newLeads.toString().padStart(2, "0")}</b><span>ready for follow-up</span></div>
+            <div><small>UP NEXT</small><b>{business.pendingProjects.toString().padStart(2, "0")}</b><span>projects to kick off</span></div>
+          </div>
+          <div className="bx-console-track" aria-hidden="true"><span /><span /><span /><span /><span /><span /><span /><span /><span /><span /><span /><span /><span /><span /><span /><span /><span /><span /><span /><span /><span /><span /><span /><span /><span /><span /><span /><span /><span /><span /><span /><span /><span /></div>
+          <div className="bx-console-foot"><span>OPERATIONS, CONNECTED</span><span><i className="bx-live-dot" /> SYNCED</span></div>
+        </div>
+        <div className="bx-dev-hero-grid" aria-hidden="true" />
+      </section>
 
       {finance ? (
         <>

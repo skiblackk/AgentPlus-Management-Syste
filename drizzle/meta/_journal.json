@@ -43,6 +43,13 @@
       "when": 1795805702468,
       "tag": "0005_complete_human_fly",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "5",
+      "when": 1795819300000,
+      "tag": "0006_google_workspace_connections",
+      "breakpoints": true
     }
   ]
 }

@@ -45,6 +45,17 @@ export const workspaces = mysqlTable("workspaces", {
   updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
 }, table => ({ stableKeyUnique: uniqueIndex("workspaces_stable_key_uq").on(table.stableKey) }));
 
+export const googleWorkspaceConnections = mysqlTable("googleWorkspaceConnections", {
+  id: int("id").autoincrement().primaryKey(),
+  workspaceId: int("workspaceId").notNull().unique(),
+  accountEmail: varchar("accountEmail", { length: 320 }).notNull(),
+  encryptedTokens: mediumtext("encryptedTokens").notNull(),
+  scopes: text("scopes").notNull(),
+  connectedBy: int("connectedBy"),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+}, table => ({ workspaceIndex: index("google_workspace_connections_workspace_idx").on(table.workspaceId) }));
+
 export const workspaceMembers = mysqlTable("workspaceMembers", {
   id: int("id").autoincrement().primaryKey(),
   workspaceId: int("workspaceId").notNull(),
