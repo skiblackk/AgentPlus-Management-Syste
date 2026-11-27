@@ -1,0 +1,1 @@
+ALTER TABLE `workNotifications` DROP INDEX `work_notifications_completion_uq`;

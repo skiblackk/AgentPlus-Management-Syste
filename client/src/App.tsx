@@ -1,0 +1,63 @@
+import { Toaster } from "@/components/ui/sonner";
+import { TooltipProvider } from "@/components/ui/tooltip";
+import NotFound from "@/pages/NotFound";
+import { Redirect, Route, Switch } from "wouter";
+import ErrorBoundary from "./components/ErrorBoundary";
+import { ThemeProvider } from "./contexts/ThemeContext";
+import Home from "./pages/Home";
+import AppShell from "./business/AppShell";
+import Admin from "./business/pages/Admin";
+import Assistant from "./business/pages/Assistant";
+import ClientDetail from "./business/pages/ClientDetail";
+import Clients from "./business/pages/Clients";
+import Dashboard from "./business/pages/Dashboard";
+import Documents from "./business/pages/Documents";
+import Finance from "./business/pages/Finance";
+import ProjectDetail from "./business/pages/ProjectDetail";
+import Projects from "./business/pages/Projects";
+import Reports from "./business/pages/Reports";
+import Services from "./business/pages/Services";
+import Team from "./business/pages/Team";
+import "./business.css";
+
+function Shell({ children }: { children: React.ReactNode }) {
+  return <AppShell>{children}</AppShell>;
+}
+
+function Router() {
+  return (
+    <Switch>
+      <Route path="/" component={Home} />
+      <Route path="/dashboard"><Shell><Dashboard /></Shell></Route>
+      <Route path="/clients"><Shell><Clients /></Shell></Route>
+      <Route path="/clients/:id"><Shell><ClientDetail /></Shell></Route>
+      <Route path="/projects"><Shell><Projects /></Shell></Route>
+      <Route path="/projects/:id"><Shell><ProjectDetail /></Shell></Route>
+      <Route path="/finance"><Shell><Finance /></Shell></Route>
+      <Route path="/documents"><Shell><Documents /></Shell></Route>
+      <Route path="/invoices"><Redirect to="/documents" /></Route>
+      <Route path="/services"><Shell><Services /></Shell></Route>
+      <Route path="/reports"><Shell><Reports /></Shell></Route>
+      <Route path="/team"><Shell><Team /></Shell></Route>
+      <Route path="/assistant"><Shell><Assistant /></Shell></Route>
+      <Route path="/admin"><Shell><Admin /></Shell></Route>
+      <Route path="/404" component={NotFound} />
+      <Route component={NotFound} />
+    </Switch>
+  );
+}
+
+function App() {
+  return (
+    <ErrorBoundary>
+      <ThemeProvider defaultTheme="light" switchable>
+        <TooltipProvider>
+          <Toaster />
+          <Router />
+        </TooltipProvider>
+      </ThemeProvider>
+    </ErrorBoundary>
+  );
+}
+
+export default App;

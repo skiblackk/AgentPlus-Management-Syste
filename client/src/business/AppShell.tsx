@@ -1,0 +1,503 @@
+import { useDeferredValue, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Link, Redirect, useLocation } from "wouter";
+import {
+  Bell,
+  Building2,
+  ChevronDown,
+  FileText,
+  FolderKanban,
+  Landmark,
+  LayoutDashboard,
+  Loader2,
+  LogOut,
+  Menu,
+  ImagePlus,
+  Moon,
+  Package,
+  Plus,
+  Receipt,
+  Search,
+  Settings2,
+  ShieldCheck,
+  Sparkles,
+  Sun,
+  Trash2,
+  Users,
+  UsersRound,
+  X,
+} from "lucide-react";
+import { toast } from "sonner";
+import { useAuth } from "@/_core/hooks/useAuth";
+import { trpc } from "@/lib/trpc";
+import { useTheme } from "@/contexts/ThemeContext";
+import { initials, relativeTime } from "./format";
+import { Badge, Button, Input, Modal, StatusBadge, cls } from "./ui";
+
+const NAV: { label: string; items: { href: string; label: string; icon: ReactNode; permission?: "finance" | "crm" | "projects" | "team" }[] }[] = [
+  {
+    label: "Workspace",
+    items: [
+      { href: "/dashboard", label: "Overview", icon: <LayoutDashboard size={16} /> },
+      { href: "/assistant", label: "AI assistant", icon: <Sparkles size={16} /> },
+    ],
+  },
+  {
+    label: "Revenue",
+    items: [
+      { href: "/clients", label: "Clients", icon: <Users size={16} />, permission: "crm" },
+      { href: "/projects", label: "Projects", icon: <FolderKanban size={16} />, permission: "projects" },
+      { href: "/finance", label: "Finance", icon: <Landmark size={16} />, permission: "finance" },
+    ],
+  },
+  {
+    label: "Operations",
+    items: [
+      { href: "/documents", label: "Invoices & quotes", icon: <FileText size={16} />, permission: "finance" },
+      { href: "/services", label: "Services", icon: <Package size={16} /> },
+      { href: "/reports", label: "Reports", icon: <Receipt size={16} />, permission: "finance" },
+      { href: "/team", label: "Team", icon: <UsersRound size={16} />, permission: "team" },
+      { href: "/admin", label: "Control room", icon: <ShieldCheck size={16} />, permission: "team" },
+    ],
+  },
+];
+
+const QUICK_ACTIONS = [
+  { label: "New client", href: "/clients?new=1", icon: <Users size={15} /> },
+  { label: "New project", href: "/projects?new=1", icon: <FolderKanban size={15} /> },
+  { label: "Record income", href: "/finance?new=income", icon: <Landmark size={15} /> },
+  { label: "Record expense", href: "/finance?new=expense", icon: <Receipt size={15} /> },
+  { label: "New invoice", href: "/documents?new=invoice", icon: <FileText size={15} /> },
+  { label: "New quotation", href: "/documents?new=quotation", icon: <Building2 size={15} /> },
+];
+
+export default function AppShell({ children }: { children: ReactNode }) {
+  const auth = useAuth();
+  const [location, setLocation] = useLocation();
+  const session = trpc.business.session.useQuery(undefined, { enabled: Boolean(auth.user), retry: 1 });
+  const notifications = trpc.business.notifications.list.useQuery(undefined, {
+    enabled: Boolean(auth.user),
+    refetchInterval: 60000,
+  });
+  const markRead = trpc.business.notifications.markRead.useMutation({
+    onSuccess: () => void notifications.refetch(),
+  });
+  const markAllRead = trpc.business.notifications.markAllRead.useMutation({
+    onSuccess: () => void notifications.refetch(),
+  });
+  const updateWorkspace = trpc.business.workspace.update.useMutation({
+    onSuccess: async () => {
+      toast.success("Workspace updated");
+      await session.refetch();
+    },
+    onError: error => toast.error(error.message),
+  });
+
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [notifOpen, setNotifOpen] = useState(false);
+  const [quickOpen, setQuickOpen] = useState(false);
+  const [profileOpen, setProfileOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const [logoBusy, setLogoBusy] = useState(false);
+  const deferredQuery = useDeferredValue(query);
+  const search = trpc.business.search.useQuery(
+    { q: deferredQuery.trim() },
+    { enabled: paletteOpen && deferredQuery.trim().length > 1, retry: 1 }
+  );
+  const { theme, toggleTheme } = useTheme();
+
+  const closeAll = () => {
+    setNotifOpen(false);
+    setQuickOpen(false);
+    setProfileOpen(false);
+  };
+
+  useEffect(() => {
+    const handler = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        setPaletteOpen(open => !open);
+        setQuery("");
+      }
+      if (event.key === "Escape") {
+        setPaletteOpen(false);
+        closeAll();
+      }
+    };
+    window.addEventListener("keydown", handler);
+    return () => window.removeEventListener("keydown", handler);
+  }, []);
+
+  useEffect(() => {
+    closeAll();
+    setMenuOpen(false);
+  }, [location]);
+
+  const permissions = session.data?.permissions;
+  const visibleNav = useMemo(
+    () =>
+      NAV.map(group => ({
+        ...group,
+        items: group.items.filter(item => !item.permission || permissions?.[item.permission]),
+      })).filter(group => group.items.length > 0),
+    [permissions]
+  );
+
+  const unread = notifications.data?.unread ?? 0;
+  const go = (href: string) => {
+    setPaletteOpen(false);
+    setQuery("");
+    setLocation(href);
+  };
+
+  const uploadLogo = async (file?: File) => {
+    if (!file) return;
+    if (!/^image\/(png|jpe?g|webp)$/.test(file.type)) {
+      toast.error("Choose a PNG, JPG or WebP image");
+      return;
+    }
+    setLogoBusy(true);
+    try {
+      const dataUrl = await resizeImage(file, 320);
+      updateWorkspace.mutate({ logoUrl: dataUrl });
+    } catch {
+      toast.error("That image could not be read");
+    } finally {
+      setLogoBusy(false);
+    }
+  };
+
+  if (auth.loading) {
+    return (
+      <div className="bx-app">
+        <div className="bx-loading" style={{ margin: "auto" }}>
+          <Loader2 size={18} className="bx-spin" /> Loading your workspace
+        </div>
+      </div>
+    );
+  }
+  if (!auth.user) return <Redirect to="/" />;
+  if (session.isLoading) {
+    return (
+      <div className="bx-app">
+        <div className="bx-loading" style={{ margin: "auto" }}>
+          <Loader2 size={18} className="bx-spin" /> Preparing AgentPlus
+        </div>
+      </div>
+    );
+  }
+  if (session.error || !session.data) {
+    return (
+      <div className="bx-app">
+        <div className="bx-empty" style={{ margin: "auto" }}>
+          <b>Workspace unavailable</b>
+          <p>{session.error?.message ?? "Your session could not be loaded."}</p>
+          <Button variant="primary" onClick={() => void session.refetch()}>Try again</Button>
+        </div>
+      </div>
+    );
+  }
+
+  const { user, role, workspace } = session.data;
+  const searchGroups = search.data
+    ? [
+        { label: "Clients", href: (id: number) => `/clients/${id}`, items: search.data.clients.map(c => ({ id: c.id, title: c.name, meta: c.company ?? c.code, icon: <Users size={15} /> })) },
+        { label: "Projects", href: (id: number) => `/projects/${id}`, items: search.data.projects.map(p => ({ id: p.id, title: p.name, meta: p.code, icon: <FolderKanban size={15} /> })) },
+        { label: "Documents", href: (id: number) => `/documents?doc=${id}`, items: search.data.documents.map(d => ({ id: d.id, title: d.number, meta: d.type, icon: <FileText size={15} /> })) },
+        { label: "Transactions", href: () => `/finance`, items: search.data.transactions.map(t => ({ id: t.id, title: t.description ?? "Transaction", meta: `${t.kind} · ${t.occurredOn}`, icon: <Landmark size={15} /> })) },
+        { label: "Services", href: () => `/services`, items: search.data.services.map(s => ({ id: s.id, title: s.name, meta: s.category, icon: <Package size={15} /> })) },
+      ].filter(group => group.items.length > 0)
+    : [];
+  const hasResults = searchGroups.length > 0;
+
+  return (
+    <div className="bx-app">
+      {menuOpen && <div className="bx-sidebar-backdrop" onClick={() => setMenuOpen(false)} />}
+      <aside className={cls("bx-sidebar", menuOpen && "open")}>
+        <div className="bx-brand">
+          <div className={workspace.logoUrl ? "bx-logo has-image" : "bx-logo"}>
+            {workspace.logoUrl ? <img src={workspace.logoUrl} alt={`${workspace.name} logo`} /> : (workspace.name || "A")[0].toUpperCase()}
+          </div>
+          <div className="bx-brand-copy">
+            <b>AgentPlus</b>
+            <small>BUSINESS OS</small>
+          </div>
+          <button className="bx-icon-btn bx-menu-btn" style={{ marginLeft: "auto" }} aria-label="Close menu" onClick={() => setMenuOpen(false)}>
+            <X size={16} />
+          </button>
+        </div>
+
+        <button className="bx-workspace" onClick={() => setSettingsOpen(true)}>
+          <span>{(workspace.name || "A")[0].toUpperCase()}</span>
+          <span>{workspace.name}</span>
+          <ChevronDown size={13} />
+        </button>
+
+        <nav className="bx-nav">
+          {visibleNav.map(group => (
+            <div key={group.label}>
+              <div className="bx-nav-label">{group.label}</div>
+              {group.items.map(item => {
+                const active = location === item.href || location.startsWith(`${item.href}/`);
+                return (
+                  <Link key={item.href} href={item.href} className={cls("bx-nav-item", active && "active")}>
+                    {item.icon}
+                    <span>{item.label}</span>
+                  </Link>
+                );
+              })}
+            </div>
+          ))}
+        </nav>
+
+        <div className="bx-sidebar-foot">
+          <div className="bx-side-user">
+            <div className="bx-avatar">{initials(user.name)}</div>
+            <div>
+              <b>{user.name || "Team member"}</b>
+              <small>{role.replace(/_/g, " ")}</small>
+            </div>
+            <button className="bx-icon-btn" aria-label="Sign out" title="Sign out" onClick={() => void auth.logout()}>
+              <LogOut size={14} />
+            </button>
+          </div>
+        </div>
+      </aside>
+
+      <div className="bx-main">
+        <header className="bx-topbar">
+          <button className="bx-icon-btn bx-menu-btn" aria-label="Open menu" onClick={() => setMenuOpen(true)}>
+            <Menu size={18} />
+          </button>
+          <button className="bx-search-trigger" onClick={() => { setPaletteOpen(true); setQuery(""); }}>
+            <Search size={15} />
+            <span>Search clients, projects, invoices…</span>
+            <kbd>⌘K</kbd>
+          </button>
+
+          <div className="bx-topbar-right">
+            <div className="bx-menu-wrap">
+              <Button size="sm" variant="primary" icon={<Plus size={14} />} onClick={() => { setQuickOpen(open => !open); setNotifOpen(false); setProfileOpen(false); }}>
+                New
+              </Button>
+              {quickOpen && (
+                <div className="bx-dropdown">
+                  <div className="bx-dropdown-label">Quick actions</div>
+                  {QUICK_ACTIONS.map(action => (
+                    <button key={action.href} className="bx-dropdown-item" onClick={() => { setQuickOpen(false); setLocation(action.href); }}>
+                      {action.icon}
+                      {action.label}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="bx-menu-wrap">
+              <button className="bx-icon-btn" aria-label="Notifications" onClick={() => { setNotifOpen(open => !open); setQuickOpen(false); setProfileOpen(false); }}>
+                <Bell size={17} />
+                {unread > 0 && <span className="bx-badge-count">{unread > 9 ? "9+" : unread}</span>}
+              </button>
+              {notifOpen && (
+                <div className="bx-notif-panel">
+                  <div className="bx-dropdown-head">
+                    <b>Notifications</b>
+                    {unread > 0 && <button onClick={() => markAllRead.mutate()}>Mark all read</button>}
+                  </div>
+                  <div className="bx-notif-list">
+                    {(notifications.data?.rows ?? []).length === 0 && (
+                      <div className="bx-empty" style={{ padding: "28px 18px" }}>
+                        <b>You're all caught up</b>
+                        <p>Payments, new clients and project updates land here.</p>
+                      </div>
+                    )}
+                    {(notifications.data?.rows ?? []).map(item => (
+                      <button
+                        key={item.id}
+                        className={cls("bx-notif", !item.readAt && "unread")}
+                        onClick={() => {
+                          if (!item.readAt) markRead.mutate({ id: item.id });
+                          if (item.link) setLocation(item.link);
+                          setNotifOpen(false);
+                        }}
+                      >
+                        <span className="bx-notif-icon"><Bell size={13} /></span>
+                        <div>
+                          <b>{item.title}</b>
+                          <p>{item.body}</p>
+                          <small>{relativeTime(item.createdAt)}</small>
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <button className="bx-icon-btn" aria-label="Toggle theme" title="Toggle theme" onClick={() => toggleTheme?.()}>
+              {theme === "dark" ? <Sun size={16} /> : <Moon size={16} />}
+            </button>
+
+            <div className="bx-topbar-divider" />
+
+            <div className="bx-menu-wrap">
+              <button className="bx-user-chip" onClick={() => { setProfileOpen(open => !open); setQuickOpen(false); setNotifOpen(false); }}>
+                <div className="bx-avatar">{initials(user.name)}</div>
+                <b>{user.name?.split(" ")[0] ?? "Account"}</b>
+                <ChevronDown size={13} />
+              </button>
+              {profileOpen && (
+                <div className="bx-dropdown">
+                  <div style={{ padding: "8px 10px 10px" }}>
+                    <div style={{ fontSize: 12.5, fontWeight: 600 }}>{user.name}</div>
+                    <div style={{ fontSize: 11, color: "var(--bx-faint)" }}>{user.email}</div>
+                    <div style={{ marginTop: 6 }}><StatusBadge status={role} label={role.replace(/_/g, " ")} /></div>
+                  </div>
+                  <div className="bx-dropdown-sep" />
+                  <button className="bx-dropdown-item" onClick={() => { setProfileOpen(false); setSettingsOpen(true); }}>
+                    <Settings2 size={15} /> Workspace settings
+                  </button>
+                  <button className="bx-dropdown-item" onClick={() => toggleTheme?.()}>
+                    {theme === "dark" ? <Sun size={15} /> : <Moon size={15} />} {theme === "dark" ? "Light" : "Dark"} theme
+                  </button>
+                  <div className="bx-dropdown-sep" />
+                  <button className="bx-dropdown-item" onClick={() => void auth.logout()}>
+                    <LogOut size={15} /> Sign out
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+        </header>
+
+        <main className="bx-content">{children}</main>
+      </div>
+
+      {paletteOpen && (
+        <div className="bx-scrim" onMouseDown={event => event.target === event.currentTarget && setPaletteOpen(false)}>
+          <div className="bx-palette" role="dialog" aria-label="Global search">
+            <div className="bx-palette-input">
+              <Search size={18} />
+              <input
+                autoFocus
+                value={query}
+                placeholder="Search clients, projects, transactions, invoices, services…"
+                onChange={event => setQuery(event.target.value)}
+              />
+              {search.isFetching && <Loader2 size={15} className="bx-spin" />}
+              <button className="bx-icon-btn" aria-label="Close search" onClick={() => setPaletteOpen(false)}><X size={16} /></button>
+            </div>
+            <div className="bx-palette-results">
+              {query.trim().length < 2 && (
+                <div style={{ padding: "10px 8px" }}>
+                  <div className="bx-palette-group" style={{ padding: "0 0 8px" }}>Quick actions</div>
+                  {QUICK_ACTIONS.slice(0, 4).map(action => (
+                    <button key={action.href} className="bx-palette-item" onClick={() => go(action.href)}>
+                      {action.icon}
+                      <span>{action.label}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+              {query.trim().length > 1 && !search.isFetching && !hasResults && (
+                <div className="bx-empty" style={{ padding: "30px 18px" }}>
+                  <b>No matches for “{query}”</b>
+                  <p>Try a client name, project code, invoice number or amount reference.</p>
+                </div>
+              )}
+              {searchGroups.map(group => (
+                <div key={group.label}>
+                  <div className="bx-palette-group">{group.label}</div>
+                  {group.items.map(item => (
+                    <button key={`${group.label}-${item.id}`} className="bx-palette-item" onClick={() => go(group.href(item.id))}>
+                      {item.icon}
+                      <span>{item.title}</span>
+                      <small>{item.meta}</small>
+                    </button>
+                  ))}
+                </div>
+              ))}
+            </div>
+            <div className="bx-palette-foot">
+              <span><kbd>↵</kbd> open</span>
+              <span><kbd>esc</kbd> close</span>
+              <span style={{ marginLeft: "auto" }}>Search respects your role permissions</span>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {settingsOpen && (
+        <Modal title="Workspace settings" subtitle="Your AgentPlus workspace and access" onClose={() => setSettingsOpen(false)}>
+          <div className="bx-logo-edit">
+            <div className="bx-logo-preview">
+              {workspace.logoUrl ? <img src={workspace.logoUrl} alt={`${workspace.name} logo`} /> : <span>{(workspace.name || "A")[0].toUpperCase()}</span>}
+            </div>
+            <div className="bx-logo-copy">
+              <b>Company logo</b>
+              <p>Shown in the sidebar and on every invoice, quotation and receipt PDF.</p>
+              {permissions?.team && (
+                <div className="bx-logo-actions">
+                  <label className="bx-btn bx-btn-sm bx-btn-outline">
+                    {logoBusy ? <><Loader2 size={13} className="bx-spin" /> Uploading…</> : <><ImagePlus size={13} /> {workspace.logoUrl ? "Replace logo" : "Upload logo"}</>}
+                    <input
+                      type="file"
+                      accept="image/png,image/jpeg,image/webp"
+                      hidden
+                      onChange={event => { void uploadLogo(event.target.files?.[0]); event.target.value = ""; }}
+                    />
+                  </label>
+                  {workspace.logoUrl && (
+                    <Button size="sm" variant="ghost" icon={<Trash2 size={13} />} onClick={() => updateWorkspace.mutate({ logoUrl: null })}>
+                      Remove
+                    </Button>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
+          <dl className="bx-kv">
+            <dt>Workspace</dt>
+            <dd>{workspace.name}</dd>
+            <dt>Website</dt>
+            <dd>{workspace.websiteUrl || "Not set"}</dd>
+            <dt>Signed in as</dt>
+            <dd>{user.name} · {user.email}</dd>
+            <dt>Your role</dt>
+            <dd><StatusBadge status={role} label={role.replace(/_/g, " ")} /></dd>
+            <dt>Currency</dt>
+            <dd>USD</dd>
+            <dt>Theme</dt>
+            <dd><Badge tone="slate">{theme === "dark" ? "Dark" : "Light"}</Badge></dd>
+          </dl>
+          <p className="bx-muted">
+            Roles are managed under Team. Financial figures, invoices and reports are only visible to owners, admins and finance managers.
+          </p>
+          <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
+            {permissions?.team && <Button onClick={() => { setSettingsOpen(false); setLocation("/team"); }}>Manage team</Button>}
+            <Button variant="primary" onClick={() => setSettingsOpen(false)}>Done</Button>
+          </div>
+        </Modal>
+      )}
+    </div>
+  );
+}
+
+export function Protected({ children }: { children: ReactNode }) {
+  return <AppShell>{children}</AppShell>;
+}
+
+/** Shrinks an uploaded logo before it is stored, so the workspace row and PDFs stay light. */
+async function resizeImage(file: File, max: number): Promise<string> {
+  const bitmap = await createImageBitmap(file);
+  const scale = Math.min(1, max / Math.max(bitmap.width, bitmap.height));
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+  canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+  const context = canvas.getContext("2d");
+  if (!context) throw new Error("Canvas unavailable");
+  context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+  bitmap.close?.();
+  return canvas.toDataURL("image/png");
+}

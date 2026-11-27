@@ -1,0 +1,2328 @@
+import { TRPCError } from "@trpc/server";
+import { and, asc, desc, eq, gte, inArray, like, lte, or } from "drizzle-orm";
+import { z } from "zod";
+import {
+  EXPENSE_CATEGORIES,
+  activities,
+  assistantMessages,
+  auditLogs,
+  businessNotifications,
+  clientNotes,
+  clients,
+  documentItems,
+  documents,
+  projectMembers,
+  projects,
+  services,
+  transactions,
+  users,
+  workspaceMembers,
+  workspaces,
+} from "../drizzle/schema";
+import { renderDocumentPdf } from "./documentsPdf";
+import { ensureWorkspace } from "./work";
+import { protectedProcedure, router } from "./_core/trpc";
+import type { TrpcContext } from "./_core/context";
+
+/* ------------------------------------------------------------------ */
+/* Roles and permissions                                               */
+/* ------------------------------------------------------------------ */
+
+export const ROLES = ["owner", "admin", "finance", "project_manager", "staff"] as const;
+export type Role = (typeof ROLES)[number];
+
+type Area = "finance" | "crm" | "projects" | "team" | "catalog";
+
+const AREAS: Record<Area, readonly Role[]> = {
+  finance: ["owner", "admin", "finance"],
+  crm: ["owner", "admin", "finance", "project_manager"],
+  projects: ["owner", "admin", "project_manager", "finance"],
+  team: ["owner", "admin"],
+  catalog: ["owner", "admin", "finance", "project_manager"],
+};
+
+export function can(role: Role, area: Area): boolean {
+  return AREAS[area].includes(role);
+}
+
+/**
+ * AgentPlus published price list. `priceMinor` is the starting price; published ranges sit in the
+ * description because the catalogue holds one number per plan. KSh figures are planning equivalents.
+ */
+export type ServicePlan = {
+  name: string;
+  category: string;
+  description: string;
+  /** Published deliverables, separated by " · ". */
+  features: string;
+  priceMinor: number;
+  priceMaxMinor?: number;
+  priceMaxOpen?: boolean;
+  priceNote: string;
+  billing: "one_time" | "recurring" | "maintenance";
+  interval?: string;
+};
+
+export const PRICE_LIST: ServicePlan[] = [
+  {
+    name: "Starter AI Agent",
+    category: "AI agents",
+    priceMinor: 75_000,
+    billing: "one_time",
+    description:
+      "For businesses automating one defined task. One primary agent, one agreed workflow and a basic integration. Starting price, consultation required.",
+    priceNote: "≈ KSh 75,000 planning equivalent · USD/KSh may vary",
+    features:
+      "One primary AI agent · One agreed workflow · Basic integration · Deployment and testing · Initial handover and documentation",
+  },
+  {
+    name: "Business AI Agent",
+    category: "AI agents",
+    priceMinor: 150_000,
+    billing: "one_time",
+    description:
+      "For businesses needing more capable automation. Multiple integrations and reporting shaped around the agreed workflow. Starting price, scope agreed in consultation.",
+    priceNote: "≈ KSh 150,000 planning equivalent · USD/KSh may vary",
+    features:
+      "Business-specific AI workflows · Multiple integrations as agreed · Lead handling or customer support automation · Reporting or dashboard where required · Testing and deployment",
+  },
+  {
+    name: "Premium AI Agent",
+    category: "AI agents",
+    priceMinor: 300_000,
+    billing: "one_time",
+    description:
+      "For more advanced business automation. Complex logic, integrations, monitoring and reporting quoted to scope. Starting price, written scope required.",
+    priceNote: "≈ KSh 300,000 planning equivalent · USD/KSh may vary",
+    features:
+      "Advanced AI workflows · Multiple connected systems · More complex business logic · Monitoring and error handling · Custom integrations and reporting according to scope",
+  },
+  {
+    name: "Custom AI Systems",
+    category: "AI agents",
+    priceMinor: 500_000,
+    priceMaxMinor: 2_500_000,
+    priceMaxOpen: true,
+    billing: "one_time",
+    description:
+      "For complex, enterprise-oriented projects. Consultation and a written quote are required before implementation.",
+    priceNote: "≈ KSh 500,000–2,500,000+ planning equivalent · USD/KSh may vary",
+    features:
+      "Multi-agent orchestration · Advanced workflow automation · Custom software integrations · Business-specific dashboards · Extensive testing and implementation · Documentation and handover",
+  },
+  {
+    name: "Starter Website",
+    category: "Websites",
+    priceMinor: 25_000,
+    priceMaxMinor: 40_000,
+    billing: "one_time",
+    description: "For startups, entrepreneurs and small businesses. Final price depends on pages, content and launch requirements.",
+    priceNote: "≈ KSh 25,000 planning equivalent · USD/KSh may vary",
+    features:
+      "Up to 5 pages · Responsive mobile and desktop design · Professional layout and branding · Contact form and WhatsApp integration · Basic SEO setup · Deployment and launch assistance",
+  },
+  {
+    name: "Business Website",
+    category: "Websites",
+    priceMinor: 50_000,
+    priceMaxMinor: 90_000,
+    billing: "one_time",
+    description:
+      "For established businesses seeking a stronger online presence. Final price depends on page count, content, integrations and animation depth.",
+    priceNote: "≈ KSh 50,000 planning equivalent · USD/KSh may vary",
+    features:
+      "Premium custom website design · Up to 10 pages · Professional animations and interactive elements · SEO setup and analytics integration · Lead capture and contact integrations · Deployment and launch assistance",
+  },
+  {
+    name: "AI-Integrated Website",
+    category: "Websites",
+    priceMinor: 100_000,
+    priceMaxMinor: 200_000,
+    billing: "one_time",
+    description:
+      "For businesses that want their websites to do more than display information. AI features, integrations and dashboard scope are agreed before work begins.",
+    priceNote: "≈ KSh 100,000 planning equivalent · USD/KSh may vary",
+    features:
+      "Premium custom website · AI-powered customer-care assistant · Lead qualification and capture · AI service recommendations · Admin dashboard where included in scope · Relevant business integrations · Deployment and testing",
+  },
+  {
+    name: "E-commerce Website",
+    category: "Websites",
+    priceMinor: 80_000,
+    priceMaxMinor: 250_000,
+    priceMaxOpen: true,
+    billing: "one_time",
+    description:
+      "For businesses selling products online. Payment providers, inventory depth and catalogue size determine the final quote.",
+    priceNote: "≈ KSh 80,000 planning equivalent · USD/KSh may vary",
+    features:
+      "Product catalogue · Shopping cart and checkout · Order management · M-Pesa or card payments where available · Inventory functionality where required · Responsive design · Deployment and testing",
+  },
+  {
+    name: "Custom Web Applications",
+    category: "Custom software",
+    priceMinor: 300_000,
+    priceMaxMinor: 1_500_000,
+    priceMaxOpen: true,
+    billing: "one_time",
+    description:
+      "For businesses that need custom software rather than a standard website. Quoted after understanding the workflow, users, integrations and delivery plan.",
+    priceNote: "≈ KSh 300,000–1,500,000+ planning equivalent · USD/KSh may vary",
+    features:
+      "User accounts and permissions · Business dashboards · Database-backed workflows · Reporting and analytics · Third-party integrations · AI automation and custom business logic",
+  },
+  {
+    name: "Website Care",
+    category: "Support plans",
+    priceMinor: 3_000,
+    priceMaxMinor: 7_500,
+    billing: "maintenance",
+    interval: "monthly",
+    description:
+      "Ongoing care for websites: routine maintenance and agreed support. Scope and response expectations are agreed before activation.",
+    priceNote: "≈ KSh 3,000–7,500 per month planning equivalent · USD/KSh may vary",
+    features: "Routine maintenance · Agreed support scope · Updates and fixes · Response expectations agreed",
+  },
+  {
+    name: "Website + AI Support",
+    category: "Support plans",
+    priceMinor: 10_000,
+    priceMaxMinor: 30_000,
+    billing: "maintenance",
+    interval: "monthly",
+    description:
+      "Ongoing care for websites with AI integrations: continued assistance and support. Scope and response expectations are agreed before activation.",
+    priceNote: "≈ KSh 10,000–30,000 per month planning equivalent · USD/KSh may vary",
+    features: "Continued assistance · AI integration care · Agreed support scope · Response expectations agreed",
+  },
+  {
+    name: "Advanced Automation Support",
+    category: "Support plans",
+    priceMinor: 30_000,
+    billing: "maintenance",
+    interval: "monthly",
+    description:
+      "Ongoing technical support for complex automation systems. Scope and response expectations are agreed before activation.",
+    priceNote: "≈ KSh 30,000 per month planning equivalent · USD/KSh may vary",
+    features: "Ongoing technical support · Automation monitoring · Complex system assistance · Agreed support scope",
+  },
+];
+
+/**
+ * Earlier placeholder catalogue: names only, zero price, no description. Removing these is now an
+ * explicit owner/admin action (Services → Tidy catalogue), never a side effect of loading a page.
+ */
+const LEGACY_PLACEHOLDERS = [
+  "AI agents and automation",
+  "AI-powered websites",
+  "Website redesigns",
+  "Custom software development",
+  "Business management systems",
+  "Financial and accounting applications",
+  "AI integrations",
+  "Digital marketing and creative services",
+];
+
+const today = (): string =>
+  new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Singapore" }).format(new Date());
+
+const intId = z.number().int().positive();
+const money = z.number().int().min(-1_000_000_000).max(1_000_000_000);
+const nonNegativeMoney = z.number().int().min(0).max(1_000_000_000);
+const dateString = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
+const optionalDate = dateString.optional().nullable();
+const shortText = (max: number) => z.string().trim().max(max).optional().nullable();
+const optionalId = intId.optional().nullable();
+
+/** A published "estimate up to" may not be lower than the starting price. */
+function assertEstimateRange(priceMinor: number, priceMaxMinor: number | null | undefined) {
+  if (priceMaxMinor != null && priceMaxMinor < priceMinor) {
+    throw new TRPCError({ code: "BAD_REQUEST", message: "The estimate up to cannot be lower than the starting price" });
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Workspace context                                                   */
+/* ------------------------------------------------------------------ */
+
+/** Resolve the shared workspace and the caller's role. Roles are assigned once, never re-derived per request. */
+export async function actor(ctx: TrpcContext) {
+  const { db, workspace } = await ensureWorkspace(ctx.user!.id);
+  const userId = ctx.user!.id;
+  const [me] = await db
+    .select()
+    .from(workspaceMembers)
+    .where(and(eq(workspaceMembers.workspaceId, workspace.id), eq(workspaceMembers.userId, userId)))
+    .limit(1);
+  if (!me) throw new TRPCError({ code: "FORBIDDEN", message: "Workspace access denied" });
+  await ensurePriceList(db, workspace.id);
+  return { db, workspace, userId, role: me.role as Role, title: me.title };
+}
+
+function requireArea(role: Role, area: Area) {
+  if (!can(role, area)) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: `Your role (${role.replace("_", " ")}) does not have access to ${area}.`,
+    });
+  }
+}
+
+type Db = Awaited<ReturnType<typeof actor>>["db"];
+
+/**
+ * Keeps the catalogue on the published price list: adds missing plans, fills prices into untouched
+ * placeholders, and retires the old zero-price placeholders nothing references. Safe to run per request.
+ */
+async function ensurePriceList(db: Db, workspaceId: number) {
+  const rows = await db.select().from(services).where(eq(services.workspaceId, workspaceId));
+  const byName = new Map(rows.map(row => [row.name.toLowerCase(), row]));
+
+  const missing = PRICE_LIST.filter(plan => !byName.has(plan.name.toLowerCase()));
+  if (missing.length) {
+    try {
+      await db.insert(services).values(
+        missing.map(plan => ({
+          workspaceId,
+          name: plan.name,
+          category: plan.category,
+          description: plan.description,
+          features: plan.features,
+          priceMinor: plan.priceMinor,
+          priceMaxMinor: plan.priceMaxMinor ?? null,
+          priceMaxOpen: plan.priceMaxOpen ?? false,
+          priceNote: plan.priceNote,
+          billing: plan.billing,
+          interval: plan.interval ?? null,
+        }))
+      );
+    } catch {
+      // A concurrent request already inserted the plan.
+    }
+  }
+
+  for (const plan of PRICE_LIST) {
+    const row = byName.get(plan.name.toLowerCase());
+    if (!row) continue;
+    const patch: Record<string, unknown> = {};
+    if (row.priceMinor === 0 && !row.description) {
+      Object.assign(patch, {
+        category: plan.category,
+        description: plan.description,
+        priceMinor: plan.priceMinor,
+        billing: plan.billing,
+        interval: plan.interval ?? null,
+        active: true,
+      });
+    }
+    // Backfill published pricing detail once; later edits from the Services screen are kept.
+    if (row.priceMaxMinor == null && plan.priceMaxMinor != null) patch.priceMaxMinor = plan.priceMaxMinor;
+    if (!row.priceMaxOpen && plan.priceMaxOpen) patch.priceMaxOpen = true;
+    if (!row.priceNote && plan.priceNote) patch.priceNote = plan.priceNote;
+    if (!row.features && plan.features) patch.features = plan.features;
+    if (Object.keys(patch).length > 0) {
+      await db.update(services).set(patch).where(eq(services.id, row.id));
+    }
+  }
+
+}
+
+/** Rows left behind by the first placeholder catalogue, with whether anything still points at them. */
+async function legacyPlaceholderRows(db: Db, workspaceId: number) {
+  const rows = await db.select().from(services).where(eq(services.workspaceId, workspaceId));
+  const placeholders = rows.filter(
+    row => LEGACY_PLACEHOLDERS.includes(row.name) && row.priceMinor === 0 && !row.description
+  );
+  if (placeholders.length === 0) return [] as { id: number; name: string; inUse: boolean }[];
+  const ids = placeholders.map(row => row.id);
+  const [usedByTransactions, usedByProjects] = await Promise.all([
+    db.select({ serviceId: transactions.serviceId }).from(transactions).where(inArray(transactions.serviceId, ids)),
+    db.select({ serviceId: projects.serviceId }).from(projects).where(inArray(projects.serviceId, ids)),
+  ]);
+  const inUse = new Set([...usedByTransactions, ...usedByProjects].map(row => row.serviceId));
+  return placeholders.map(row => ({ id: row.id, name: row.name, inUse: inUse.has(row.id) }));
+}
+
+/* ------------------------------------------------------------------ */
+/* Activity, notifications, audit                                      */
+/* ------------------------------------------------------------------ */
+
+export async function logActivity(
+  db: Db,
+  workspaceId: number,
+  actorUserId: number,
+  kind: string,
+  summary: string,
+  meta: { entityType?: string; entityId?: number; amountMinor?: number } = {}
+) {
+  await db.insert(activities).values({
+    workspaceId,
+    actorUserId,
+    kind,
+    summary: summary.slice(0, 400),
+    entityType: meta.entityType,
+    entityId: meta.entityId,
+    amountMinor: meta.amountMinor,
+  });
+}
+
+async function notify(
+  db: Db,
+  workspaceId: number,
+  kind: string,
+  title: string,
+  body: string,
+  link?: string
+) {
+  await db.insert(businessNotifications).values({ workspaceId, kind, title: title.slice(0, 200), body: body.slice(0, 500), link });
+}
+
+async function audit(
+  db: Db,
+  workspaceId: number,
+  actorUserId: number,
+  action: string,
+  entityType: string,
+  entityId: number,
+  detail: Record<string, unknown>
+) {
+  await db.insert(auditLogs).values({ workspaceId, actorUserId, action, entityType, entityId, detail });
+}
+
+/* ------------------------------------------------------------------ */
+/* Shared read models                                                  */
+/* ------------------------------------------------------------------ */
+
+type Tx = typeof transactions.$inferSelect;
+type Doc = typeof documents.$inferSelect;
+
+const receivedIncome = (rows: Tx[]) => rows.filter(t => t.kind === "income" && t.status === "received");
+const recordedExpenses = (rows: Tx[]) => rows.filter(t => t.kind === "expense" && t.status !== "cancelled");
+const openInvoices = (rows: Doc[]) => rows.filter(d => d.type === "invoice" && ["sent", "partial", "overdue"].includes(d.status));
+
+function paidByDocument(rows: Tx[]): Map<number, number> {
+  const map = new Map<number, number>();
+  for (const tx of receivedIncome(rows)) {
+    if (!tx.invoiceId) continue;
+    map.set(tx.invoiceId, (map.get(tx.invoiceId) ?? 0) + tx.amountMinor);
+  }
+  return map;
+}
+
+async function loadTransactions(db: Db, workspaceId: number): Promise<Tx[]> {
+  return db.select().from(transactions).where(eq(transactions.workspaceId, workspaceId));
+}
+
+async function loadDocuments(db: Db, workspaceId: number): Promise<Doc[]> {
+  return db.select().from(documents).where(eq(documents.workspaceId, workspaceId));
+}
+
+const monthKey = (date: string) => date.slice(0, 7);
+
+function monthRange(count: number, reference = today()): string[] {
+  const [year, month] = reference.split("-").map(Number);
+  const keys: string[] = [];
+  for (let i = count - 1; i >= 0; i -= 1) {
+    const date = new Date(Date.UTC(year, month - 1 - i, 1));
+    keys.push(`${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, "0")}`);
+  }
+  return keys;
+}
+
+/** Totals every financial view relies on. Unpaid invoices never count as revenue. */
+export async function financials(db: Db, workspaceId: number) {
+  const [txs, docs] = await Promise.all([loadTransactions(db, workspaceId), loadDocuments(db, workspaceId)]);
+  const income = receivedIncome(txs);
+  const expenses = recordedExpenses(txs);
+  const paid = paidByDocument(txs);
+  const revenueMinor = income.reduce((total, tx) => total + tx.amountMinor, 0);
+  const expenseMinor = expenses.reduce((total, tx) => total + tx.amountMinor, 0);
+  const outstandingMinor = openInvoices(docs).reduce(
+    (total, doc) => total + Math.max(0, doc.totalMinor - (paid.get(doc.id) ?? 0)),
+    0
+  );
+  const currentMonth = monthKey(today());
+  const recurringMinor = income
+    .filter(tx => monthKey(tx.occurredOn) === currentMonth && tx.serviceId)
+    .reduce((total, tx) => total + tx.amountMinor, 0);
+  return {
+    revenueMinor,
+    expenseMinor,
+    netMinor: revenueMinor - expenseMinor,
+    cashReceivedMinor: revenueMinor,
+    outstandingMinor,
+    recurringMinor,
+    invoiceCount: docs.filter(d => d.type === "invoice").length,
+    paidInvoiceCount: docs.filter(d => d.type === "invoice" && d.status === "paid").length,
+    transactions: txs,
+    documents: docs,
+    paidByDocument: paid,
+  };
+}
+
+/* ------------------------------------------------------------------ */
+/* Procedures                                                          */
+/* ------------------------------------------------------------------ */
+
+const clientType = z.enum(["lead", "prospect", "active", "previous", "inactive"]);
+const projectStatus = z.enum([
+  "lead",
+  "quotation_sent",
+  "awaiting_deposit",
+  "in_progress",
+  "under_review",
+  "completed",
+  "delivered",
+  "on_hold",
+  "cancelled",
+]);
+const documentType = z.enum(["quotation", "invoice", "receipt", "statement", "proposal"]);
+const documentStatus = z.enum(["draft", "sent", "partial", "paid", "overdue", "void"]);
+
+export const businessRouter = router({
+  /* ---------------- identity ---------------- */
+  session: protectedProcedure.query(async ({ ctx }) => {
+    const { db, workspace, role, title } = await actor(ctx);
+    const [me] = await db.select().from(users).where(eq(users.id, ctx.user!.id)).limit(1);
+    return {
+      workspace: {
+        id: workspace.id,
+        name: workspace.name,
+        websiteUrl: workspace.websiteUrl,
+        logoUrl: workspace.logoUrl ?? null,
+      },
+      role,
+      title,
+      user: { id: ctx.user!.id, name: me?.name ?? ctx.user!.name, email: me?.email ?? ctx.user!.email },
+      permissions: {
+        finance: can(role, "finance"),
+        crm: can(role, "crm"),
+        projects: can(role, "projects"),
+        team: can(role, "team"),
+        catalog: can(role, "catalog"),
+      },
+    };
+  }),
+
+  /* ---------------- workspace branding ---------------- */
+  workspace: router({
+    update: protectedProcedure
+      .input(
+        z.object({
+          name: z.string().trim().min(1).max(200).optional(),
+          websiteUrl: z.string().trim().max(2048).optional(),
+          logoUrl: z.string().max(900_000).nullish(),
+        })
+      )
+      .mutation(async ({ ctx, input }) => {
+        const { db, workspace, role, userId } = await actor(ctx);
+        requireArea(role, "team");
+        const patch: Record<string, unknown> = {};
+        for (const key of ["name", "websiteUrl", "logoUrl"] as const) {
+          if (input[key] !== undefined) patch[key] = input[key];
+        }
+        if (Object.keys(patch).length === 0) return { ok: true };
+        await db.update(workspaces).set(patch).where(eq(workspaces.id, workspace.id));
+        await audit(db, workspace.id, userId, "workspace.update", "workspace", workspace.id, {
+          fields: Object.keys(patch),
+          logoChanged: input.logoUrl !== undefined,
+        });
+        return { ok: true };
+      }),
+  }),
+
+  /* ---------------- dashboard ---------------- */
+  dashboard: protectedProcedure.query(async ({ ctx }) => {
+    const { db, workspace, role } = await actor(ctx);
+    const [txs, docs, clientRows, projectRows, serviceRows, recent] = await Promise.all([
+      loadTransactions(db, workspace.id),
+      loadDocuments(db, workspace.id),
+      db.select().from(clients).where(eq(clients.workspaceId, workspace.id)),
+      db.select().from(projects).where(eq(projects.workspaceId, workspace.id)),
+      db.select().from(services).where(eq(services.workspaceId, workspace.id)),
+      db.select().from(activities).where(eq(activities.workspaceId, workspace.id)).orderBy(desc(activities.id)).limit(12),
+    ]);
+
+    const showFinance = can(role, "finance");
+    const income = receivedIncome(txs);
+    const expenses = recordedExpenses(txs);
+    const paid = paidByDocument(txs);
+    const months = monthRange(6);
+
+    const series = months.map(month => ({
+      month,
+      revenue: income.filter(tx => monthKey(tx.occurredOn) === month).reduce((t, tx) => t + tx.amountMinor, 0),
+      expenses: expenses.filter(tx => monthKey(tx.occurredOn) === month).reduce((t, tx) => t + tx.amountMinor, 0),
+    }));
+
+    const serviceName = new Map(serviceRows.map(service => [service.id, service.name]));
+    const revenueByServiceMap = new Map<string, number>();
+    for (const tx of income) {
+      const key = tx.serviceId ? serviceName.get(tx.serviceId) ?? "Unassigned" : "Unassigned";
+      revenueByServiceMap.set(key, (revenueByServiceMap.get(key) ?? 0) + tx.amountMinor);
+    }
+
+    const categoryMap = new Map<string, number>();
+    for (const tx of expenses) {
+      const key = tx.category || "Other expenses";
+      categoryMap.set(key, (categoryMap.get(key) ?? 0) + tx.amountMinor);
+    }
+
+    const acquisition = months.map(month => ({
+      month,
+      clients: clientRows.filter(client => monthKey(client.createdAt.toISOString()) === month).length,
+    }));
+
+    const activeStatuses = ["in_progress", "under_review", "awaiting_deposit"];
+    const pendingStatuses = ["lead", "quotation_sent", "on_hold"];
+    const doneStatuses = ["completed", "delivered"];
+    const deadlines = projectRows
+      .filter(project => project.deadline && !doneStatuses.includes(project.status) && project.status !== "cancelled")
+      .sort((a, b) => String(a.deadline).localeCompare(String(b.deadline)))
+      .slice(0, 5)
+      .map(project => ({
+        id: project.id,
+        name: project.name,
+        deadline: project.deadline,
+        status: project.status,
+        overdue: String(project.deadline) < today(),
+      }));
+
+    const outstanding = openInvoices(docs).filter(doc => doc.totalMinor - (paid.get(doc.id) ?? 0) > 0);
+
+    return {
+      finance: showFinance
+        ? {
+            revenueMinor: income.reduce((t, tx) => t + tx.amountMinor, 0),
+            expenseMinor: expenses.reduce((t, tx) => t + tx.amountMinor, 0),
+            netMinor:
+              income.reduce((t, tx) => t + tx.amountMinor, 0) - expenses.reduce((t, tx) => t + tx.amountMinor, 0),
+            outstandingMinor: outstanding.reduce((t, doc) => t + Math.max(0, doc.totalMinor - (paid.get(doc.id) ?? 0)), 0),
+            recurringMinor: income
+              .filter(tx => monthKey(tx.occurredOn) === monthKey(today()))
+              .reduce((t, tx) => t + tx.amountMinor, 0),
+            overdueCount: outstanding.filter(doc => doc.dueDate && String(doc.dueDate) < today()).length,
+            series,
+            expenseBreakdown: [...categoryMap.entries()].map(([name, value]) => ({ name, value })).sort((a, b) => b.value - a.value),
+            revenueByService: [...revenueByServiceMap.entries()].map(([name, value]) => ({ name, value })).sort((a, b) => b.value - a.value),
+          }
+        : null,
+      business: {
+        clients: clientRows.length,
+        activeClients: clientRows.filter(c => c.type === "active").length,
+        newLeads: clientRows.filter(c => c.type === "lead" || c.type === "prospect").length,
+        activeProjects: projectRows.filter(p => activeStatuses.includes(p.status)).length,
+        pendingProjects: projectRows.filter(p => pendingStatuses.includes(p.status)).length,
+        completedProjects: projectRows.filter(p => doneStatuses.includes(p.status)).length,
+        totalProjects: projectRows.length,
+        acquisition,
+        deadlines,
+      },
+      activity: recent,
+      hasData: {
+        clients: clientRows.length > 0,
+        transactions: txs.length > 0,
+        projects: projectRows.length > 0,
+        documents: docs.length > 0,
+      },
+    };
+  }),
+
+  /* ---------------- clients ---------------- */
+  clients: router({
+    list: protectedProcedure
+      .input(
+        z
+          .object({
+            q: z.string().trim().max(120).optional(),
+            type: clientType.optional(),
+            sort: z.enum(["recent", "name", "outstanding"]).default("recent"),
+          })
+          .optional()
+      )
+      .query(async ({ ctx, input }) => {
+        const { db, workspace, role } = await actor(ctx);
+        requireArea(role, "crm");
+        const conditions = [eq(clients.workspaceId, workspace.id)];
+        if (input?.type) conditions.push(eq(clients.type, input.type));
+        if (input?.q) {
+          const needle = `%${input.q}%`;
+          conditions.push(
+            or(
+              like(clients.name, needle),
+              like(clients.company, needle),
+              like(clients.email, needle),
+              like(clients.phone, needle),
+              like(clients.code, needle)
+            )!
+          );
+        }
+        const rows = await db
+          .select()
+          .from(clients)
+          .where(and(...conditions))
+          .orderBy(input?.sort === "name" ? asc(clients.name) : desc(clients.id));
+
+        const [txs, docs] = await Promise.all([loadTransactions(db, workspace.id), loadDocuments(db, workspace.id)]);
+        const paid = paidByDocument(txs);
+        const withBalance = rows.map(client => {
+          const outstandingMinor = openInvoices(docs)
+            .filter(doc => doc.clientId === client.id)
+            .reduce((total, doc) => total + Math.max(0, doc.totalMinor - (paid.get(doc.id) ?? 0)), 0);
+          const receivedMinor = receivedIncome(txs)
+            .filter(tx => tx.clientId === client.id)
+            .reduce((total, tx) => total + tx.amountMinor, 0);
+          return { ...client, outstandingMinor, receivedMinor };
+        });
+        return input?.sort === "outstanding"
+          ? withBalance.sort((a, b) => b.outstandingMinor - a.outstandingMinor)
+          : withBalance;
+      }),
+
+    get: protectedProcedure.input(z.object({ id: intId })).query(async ({ ctx, input }) => {
+      const { db, workspace, role } = await actor(ctx);
+      requireArea(role, "crm");
+      const [client] = await db
+        .select()
+        .from(clients)
+        .where(and(eq(clients.id, input.id), eq(clients.workspaceId, workspace.id)))
+        .limit(1);
+      if (!client) throw new TRPCError({ code: "NOT_FOUND", message: "Client not found" });
+      const [notes, projectRows, txRows, docRows] = await Promise.all([
+        db.select().from(clientNotes).where(eq(clientNotes.clientId, client.id)).orderBy(desc(clientNotes.id)),
+        db.select().from(projects).where(eq(projects.clientId, client.id)).orderBy(desc(projects.id)),
+        db
+          .select()
+          .from(transactions)
+          .where(and(eq(transactions.workspaceId, workspace.id), eq(transactions.clientId, client.id)))
+          .orderBy(desc(transactions.occurredOn)),
+        db
+          .select()
+          .from(documents)
+          .where(and(eq(documents.workspaceId, workspace.id), eq(documents.clientId, client.id)))
+          .orderBy(desc(documents.id)),
+      ]);
+      const paid = paidByDocument(txRows);
+      return {
+        client,
+        notes,
+        projects: projectRows,
+        transactions: txRows,
+        documents: docRows.map(doc => ({
+          ...doc,
+          paidMinor: paid.get(doc.id) ?? 0,
+          balanceMinor: Math.max(0, doc.totalMinor - (paid.get(doc.id) ?? 0)),
+        })),
+        totals: {
+          receivedMinor: receivedIncome(txRows).reduce((t, tx) => t + tx.amountMinor, 0),
+          outstandingMinor: openInvoices(docRows).reduce(
+            (t, doc) => t + Math.max(0, doc.totalMinor - (paid.get(doc.id) ?? 0)),
+            0
+          ),
+        },
+        canSeeFinance: can(role, "finance"),
+      };
+    }),
+
+    create: protectedProcedure
+      .input(
+        z.object({
+          name: z.string().trim().min(1).max(200),
+          company: shortText(200),
+          phone: shortText(40),
+          email: shortText(320),
+          location: shortText(200),
+          type: clientType.default("lead"),
+          source: shortText(120),
+          notes: shortText(2000),
+        })
+      )
+      .mutation(async ({ ctx, input }) => {
+        const { db, workspace, role, userId } = await actor(ctx);
+        requireArea(role, "crm");
+        const [inserted] = await db.insert(clients).values({
+          workspaceId: workspace.id,
+          code: `CL-${Date.now().toString(36).toUpperCase()}`,
+          name: input.name,
+          company: input.company ?? null,
+          phone: input.phone ?? null,
+          email: input.email ?? null,
+          location: input.location ?? null,
+          type: input.type,
+          source: input.source ?? null,
+          notes: input.notes ?? null,
+          createdBy: userId,
+        });
+        const id = inserted.insertId;
+        await db.update(clients).set({ code: `CL-${String(1000 + id).slice(1)}` }).where(eq(clients.id, id));
+        await logActivity(db, workspace.id, userId, "client.created", `New client added: ${input.name}`, { entityType: "client", entityId: id });
+        await notify(db, workspace.id, "client", "New client added", `${input.name} was added to the CRM.`, `/clients/${id}`);
+        return { id };
+      }),
+
+    update: protectedProcedure
+      .input(
+        z.object({
+          id: intId,
+          name: z.string().trim().min(1).max(200).optional(),
+          company: shortText(200),
+          phone: shortText(40),
+          email: shortText(320),
+          location: shortText(200),
+          type: clientType.optional(),
+          source: shortText(120),
+          notes: shortText(2000),
+        })
+      )
+      .mutation(async ({ ctx, input }) => {
+        const { db, workspace, role, userId } = await actor(ctx);
+        requireArea(role, "crm");
+        const [existing] = await db
+          .select()
+          .from(clients)
+          .where(and(eq(clients.id, input.id), eq(clients.workspaceId, workspace.id)))
+          .limit(1);
+        if (!existing) throw new TRPCError({ code: "NOT_FOUND", message: "Client not found" });
+        const patch: Record<string, unknown> = {};
+        for (const key of ["name", "company", "phone", "email", "location", "type", "source", "notes"] as const) {
+          if (input[key] !== undefined) patch[key] = input[key];
+        }
+        if (Object.keys(patch).length === 0) return { ok: true };
+        await db.update(clients).set(patch).where(eq(clients.id, input.id));
+        await writeClientAudit(db, workspace.id, userId, input.id, existing, patch);
+        return { ok: true };
+      }),
+
+    addNote: protectedProcedure
+      .input(
+        z.object({
+          clientId: intId,
+          kind: z.enum(["note", "call", "email", "meeting", "whatsapp", "follow_up"]).default("note"),
+          body: z.string().trim().min(1).max(4000),
+          followUpOn: optionalDate,
+        })
+      )
+      .mutation(async ({ ctx, input }) => {
+        const { db, workspace, role } = await actor(ctx);
+        requireArea(role, "crm");
+        const [client] = await db
+          .select({ id: clients.id, name: clients.name })
+          .from(clients)
+          .where(and(eq(clients.id, input.clientId), eq(clients.workspaceId, workspace.id)))
+          .limit(1);
+        if (!client) throw new TRPCError({ code: "NOT_FOUND", message: "Client not found" });
+        await db.insert(clientNotes).values({
+          clientId: input.clientId,
+          kind: input.kind,
+          body: input.body,
+          followUpOn: input.followUpOn ?? null,
+          authorUserId: ctx.user!.id,
+        });
+        return { ok: true };
+      }),
+
+    completeFollowUp: protectedProcedure
+      .input(z.object({ noteId: intId }))
+      .mutation(async ({ ctx, input }) => {
+        const { db, workspace, role } = await actor(ctx);
+        requireArea(role, "crm");
+        const [note] = await db.select().from(clientNotes).where(eq(clientNotes.id, input.noteId)).limit(1);
+        if (!note) throw new TRPCError({ code: "NOT_FOUND", message: "Note not found" });
+        const [client] = await db
+          .select({ id: clients.id })
+          .from(clients)
+          .where(and(eq(clients.id, note.clientId), eq(clients.workspaceId, workspace.id)))
+          .limit(1);
+        if (!client) throw new TRPCError({ code: "FORBIDDEN", message: "Client access denied" });
+        await db.update(clientNotes).set({ followUpDone: true }).where(eq(clientNotes.id, input.noteId));
+        return { ok: true };
+      }),
+  }),
+
+  /* ---------------- services ---------------- */
+  services: router({
+    list: protectedProcedure.query(async ({ ctx }) => {
+      const { db, workspace } = await actor(ctx);
+      const rows = await db.select().from(services).where(eq(services.workspaceId, workspace.id)).orderBy(asc(services.name));
+      const txs = receivedIncome(await loadTransactions(db, workspace.id));
+      return rows.map(service => ({
+        ...service,
+        revenueMinor: txs.filter(tx => tx.serviceId === service.id).reduce((t, tx) => t + tx.amountMinor, 0),
+        projectCount: 0,
+      }));
+    }),
+    /** Old zero-price placeholders still sitting in the catalogue. */
+    legacyPlaceholders: protectedProcedure.query(async ({ ctx }) => {
+      const { db, workspace, role } = await actor(ctx);
+      const rows = await legacyPlaceholderRows(db, workspace.id);
+      return { rows, canCleanup: can(role, "team") };
+    }),
+    /** Explicit one-time tidy: removes unused placeholder rows only when an owner/admin asks. */
+    cleanupPlaceholders: protectedProcedure.mutation(async ({ ctx }) => {
+      const { db, workspace, role, userId } = await actor(ctx);
+      if (!can(role, "team")) throw new TRPCError({ code: "FORBIDDEN", message: "Only owners and admins can tidy the catalogue" });
+      const rows = await legacyPlaceholderRows(db, workspace.id);
+      const removable = rows.filter(row => !row.inUse);
+      if (removable.length > 0) {
+        await db.delete(services).where(
+          and(eq(services.workspaceId, workspace.id), inArray(services.id, removable.map(row => row.id)))
+        );
+        await audit(db, workspace.id, userId, "service.cleanup", "service", workspace.id, {
+          removed: removable.map(row => row.name),
+        });
+        await logActivity(
+          db,
+          workspace.id,
+          userId,
+          "service.cleanup",
+          `${removable.length} placeholder service${removable.length === 1 ? "" : "s"} removed from the catalogue`,
+          { entityType: "service" }
+        );
+      }
+      return {
+        removed: removable.length,
+        kept: rows.length - removable.length,
+        keptNames: rows.filter(row => row.inUse).map(row => row.name),
+      };
+    }),
+    create: protectedProcedure
+      .input(
+        z.object({
+          name: z.string().trim().min(1).max(200),
+          category: z.string().trim().min(1).max(120),
+          description: shortText(2000),
+          features: shortText(2000),
+          priceMinor: nonNegativeMoney.default(0),
+          priceMaxMinor: nonNegativeMoney.optional().nullable(),
+          priceMaxOpen: z.boolean().default(false),
+          priceNote: shortText(255),
+          billing: z.enum(["one_time", "recurring", "maintenance"]).default("one_time"),
+          interval: shortText(40),
+        })
+      )
+      .mutation(async ({ ctx, input }) => {
+        const { db, workspace, role, userId } = await actor(ctx);
+        requireArea(role, "catalog");
+        assertEstimateRange(input.priceMinor, input.priceMaxMinor);
+        const [existing] = await db
+          .select({ id: services.id })
+          .from(services)
+          .where(and(eq(services.workspaceId, workspace.id), eq(services.name, input.name)))
+          .limit(1);
+        if (existing) throw new TRPCError({ code: "CONFLICT", message: "A service with that name already exists" });
+        const [inserted] = await db.insert(services).values({
+          workspaceId: workspace.id,
+          name: input.name,
+          category: input.category,
+          description: input.description ?? null,
+          features: input.features ?? null,
+          priceMinor: input.priceMinor,
+          priceMaxMinor: input.priceMaxMinor ?? null,
+          priceMaxOpen: input.priceMaxOpen,
+          priceNote: input.priceNote ?? null,
+          billing: input.billing,
+          interval: input.interval ?? null,
+        });
+        await logActivity(db, workspace.id, userId, "service.created", `Service added: ${input.name}`, { entityType: "service", entityId: inserted.insertId });
+        return { id: inserted.insertId };
+      }),
+    update: protectedProcedure
+      .input(
+        z.object({
+          id: intId,
+          name: z.string().trim().min(1).max(200).optional(),
+          category: z.string().trim().min(1).max(120).optional(),
+          description: shortText(2000),
+          features: shortText(2000),
+          priceMinor: nonNegativeMoney.optional(),
+          priceMaxMinor: nonNegativeMoney.optional().nullable(),
+          priceMaxOpen: z.boolean().optional(),
+          priceNote: shortText(255),
+          billing: z.enum(["one_time", "recurring", "maintenance"]).optional(),
+          interval: shortText(40),
+          active: z.boolean().optional(),
+        })
+      )
+      .mutation(async ({ ctx, input }) => {
+        const { db, workspace, role } = await actor(ctx);
+        requireArea(role, "catalog");
+        const [existing] = await db
+          .select()
+          .from(services)
+          .where(and(eq(services.id, input.id), eq(services.workspaceId, workspace.id)))
+          .limit(1);
+        if (!existing) throw new TRPCError({ code: "NOT_FOUND", message: "Service not found" });
+        assertEstimateRange(input.priceMinor ?? existing.priceMinor, input.priceMaxMinor === undefined ? existing.priceMaxMinor : input.priceMaxMinor);
+        const patch: Record<string, unknown> = {};
+        for (const key of [
+          "name",
+          "category",
+          "description",
+          "features",
+          "priceMinor",
+          "priceMaxMinor",
+          "priceMaxOpen",
+          "priceNote",
+          "billing",
+          "interval",
+          "active",
+        ] as const) {
+          if (input[key] !== undefined) patch[key] = input[key];
+        }
+        if (Object.keys(patch).length === 0) return { ok: true };
+        await db.update(services).set(patch).where(eq(services.id, input.id));
+        return { ok: true };
+      }),
+  }),
+
+  /* ---------------- projects ---------------- */
+  projects: router({
+    list: protectedProcedure
+      .input(
+        z
+          .object({
+            q: z.string().trim().max(120).optional(),
+            status: projectStatus.optional(),
+            clientId: optionalId,
+          })
+          .optional()
+      )
+      .query(async ({ ctx, input }) => {
+        const { db, workspace, role } = await actor(ctx);
+        requireArea(role, "projects");
+        const conditions = [eq(projects.workspaceId, workspace.id)];
+        if (input?.status) conditions.push(eq(projects.status, input.status));
+        if (input?.clientId) conditions.push(eq(projects.clientId, input.clientId));
+        if (input?.q) {
+          const needle = `%${input.q}%`;
+          conditions.push(or(like(projects.name, needle), like(projects.code, needle), like(projects.description, needle))!);
+        }
+        const rows = await db.select().from(projects).where(and(...conditions)).orderBy(desc(projects.id));
+        const [txs, clientRows] = await Promise.all([
+          loadTransactions(db, workspace.id),
+          db.select({ id: clients.id, name: clients.name, company: clients.company }).from(clients).where(eq(clients.workspaceId, workspace.id)),
+        ]);
+        const clientMap = new Map(clientRows.map(client => [client.id, client]));
+        return rows.map(project => {
+          const receivedMinor = receivedIncome(txs)
+            .filter(tx => tx.projectId === project.id)
+            .reduce((t, tx) => t + tx.amountMinor, 0);
+          const spentMinor = recordedExpenses(txs)
+            .filter(tx => tx.projectId === project.id)
+            .reduce((t, tx) => t + tx.amountMinor, 0);
+          return {
+            ...project,
+            clientName: clientMap.get(project.clientId)?.name ?? "Unknown client",
+            clientCompany: clientMap.get(project.clientId)?.company ?? null,
+            receivedMinor,
+            spentMinor,
+            outstandingMinor: Math.max(0, project.budgetMinor - receivedMinor),
+            overdue: Boolean(project.deadline && String(project.deadline) < today() && !["completed", "delivered", "cancelled"].includes(project.status)),
+          };
+        });
+      }),
+
+    get: protectedProcedure.input(z.object({ id: intId })).query(async ({ ctx, input }) => {
+      const { db, workspace, role } = await actor(ctx);
+      requireArea(role, "projects");
+      const [project] = await db
+        .select()
+        .from(projects)
+        .where(and(eq(projects.id, input.id), eq(projects.workspaceId, workspace.id)))
+        .limit(1);
+      if (!project) throw new TRPCError({ code: "NOT_FOUND", message: "Project not found" });
+      const [client] = await db.select().from(clients).where(eq(clients.id, project.clientId)).limit(1);
+      const [members, txRows, docRows] = await Promise.all([
+        db
+          .select({
+            id: projectMembers.id,
+            userId: projectMembers.userId,
+            role: projectMembers.role,
+            name: users.name,
+            email: users.email,
+          })
+          .from(projectMembers)
+          .leftJoin(users, eq(users.id, projectMembers.userId))
+          .where(eq(projectMembers.projectId, project.id)),
+        db
+          .select()
+          .from(transactions)
+          .where(and(eq(transactions.workspaceId, workspace.id), eq(transactions.projectId, project.id)))
+          .orderBy(desc(transactions.occurredOn)),
+        db
+          .select()
+          .from(documents)
+          .where(and(eq(documents.workspaceId, workspace.id), eq(documents.projectId, project.id)))
+          .orderBy(desc(documents.id)),
+      ]);
+      const receivedMinor = receivedIncome(txRows).reduce((t, tx) => t + tx.amountMinor, 0);
+      const spentMinor = recordedExpenses(txRows).reduce((t, tx) => t + tx.amountMinor, 0);
+      const docPaid = paidByDocument(txRows);
+      return {
+        project,
+        client,
+        members,
+        transactions: txRows,
+        documents: docRows.map(doc => ({
+          ...doc,
+          paidMinor: docPaid.get(doc.id) ?? 0,
+          balanceMinor: Math.max(0, doc.totalMinor - (docPaid.get(doc.id) ?? 0)),
+        })),
+        totals: {
+          receivedMinor,
+          spentMinor,
+          outstandingMinor: Math.max(0, project.budgetMinor - receivedMinor),
+          marginMinor: receivedMinor - spentMinor,
+        },
+      };
+    }),
+
+    create: protectedProcedure
+      .input(
+        z.object({
+          name: z.string().trim().min(1).max(240),
+          clientId: intId,
+          serviceId: optionalId,
+          description: shortText(4000),
+          serviceCategory: shortText(120),
+          budgetMinor: nonNegativeMoney.default(0),
+          startDate: optionalDate,
+          deadline: optionalDate,
+          status: projectStatus.default("lead"),
+          notes: shortText(4000),
+        })
+      )
+      .mutation(async ({ ctx, input }) => {
+        const { db, workspace, role, userId } = await actor(ctx);
+        requireArea(role, "projects");
+        const [client] = await db
+          .select({ id: clients.id })
+          .from(clients)
+          .where(and(eq(clients.id, input.clientId), eq(clients.workspaceId, workspace.id)))
+          .limit(1);
+        if (!client) throw new TRPCError({ code: "BAD_REQUEST", message: "Client not found in this workspace" });
+        let serviceCategory = input.serviceCategory ?? null;
+        if (input.serviceId) {
+          const [service] = await db.select().from(services).where(eq(services.id, input.serviceId)).limit(1);
+          serviceCategory = serviceCategory ?? service?.category ?? null;
+        }
+        const [inserted] = await db.insert(projects).values({
+          workspaceId: workspace.id,
+          code: `PRJ-${Date.now().toString(36).toUpperCase()}`,
+          clientId: input.clientId,
+          serviceId: input.serviceId ?? null,
+          name: input.name,
+          description: input.description ?? null,
+          serviceCategory,
+          budgetMinor: input.budgetMinor,
+          startDate: input.startDate ?? null,
+          deadline: input.deadline ?? null,
+          status: input.status,
+          notes: input.notes ?? null,
+          createdBy: userId,
+        });
+        const id = inserted.insertId;
+        await db.update(projects).set({ code: `PRJ-${String(1000 + id).slice(1)}` }).where(eq(projects.id, id));
+        await logActivity(db, workspace.id, userId, "project.created", `New project created: ${input.name}`, { entityType: "project", entityId: id });
+        await notify(db, workspace.id, "project", "New project", `${input.name} has been created.`, `/projects/${id}`);
+        return { id };
+      }),
+
+    update: protectedProcedure
+      .input(
+        z.object({
+          id: intId,
+          name: z.string().trim().min(1).max(240).optional(),
+          description: shortText(4000),
+          serviceCategory: shortText(120),
+          budgetMinor: nonNegativeMoney.optional(),
+          startDate: optionalDate,
+          deadline: optionalDate,
+          status: projectStatus.optional(),
+          progress: z.number().int().min(0).max(100).optional(),
+          notes: shortText(4000),
+          clientId: optionalId,
+        })
+      )
+      .mutation(async ({ ctx, input }) => {
+        const { db, workspace, role, userId } = await actor(ctx);
+        requireArea(role, "projects");
+        const [existing] = await db
+          .select()
+          .from(projects)
+          .where(and(eq(projects.id, input.id), eq(projects.workspaceId, workspace.id)))
+          .limit(1);
+        if (!existing) throw new TRPCError({ code: "NOT_FOUND", message: "Project not found" });
+        const patch: Record<string, unknown> = {};
+        for (const key of ["name", "description", "serviceCategory", "budgetMinor", "startDate", "deadline", "status", "progress", "notes", "clientId"] as const) {
+          if (input[key] !== undefined) patch[key] = input[key];
+        }
+        if (Object.keys(patch).length === 0) return { ok: true };
+        await db.update(projects).set(patch).where(eq(projects.id, input.id));
+        await audit(db, workspace.id, userId, "project.update", "project", input.id, { before: existing, after: patch });
+        if (input.status && input.status !== existing.status) {
+          await logActivity(db, workspace.id, userId, "project.status", `${existing.name} moved to ${input.status.replace(/_/g, " ")}`, {
+            entityType: "project",
+            entityId: input.id,
+          });
+        }
+        return { ok: true };
+      }),
+
+    /** Sets how much the client has paid on a project, then mirrors it onto that project's invoices. */
+    setPaid: protectedProcedure
+      .input(z.object({ id: intId, paidMinor: nonNegativeMoney, occurredOn: dateString.optional() }))
+      .mutation(async ({ ctx, input }) => {
+        const { db, workspace, role, userId } = await actor(ctx);
+        requireArea(role, "finance");
+        const [project] = await db
+          .select()
+          .from(projects)
+          .where(and(eq(projects.id, input.id), eq(projects.workspaceId, workspace.id)))
+          .limit(1);
+        if (!project) throw new TRPCError({ code: "NOT_FOUND", message: "Project not found" });
+
+        const day = input.occurredOn ?? today();
+        const txRows = await db
+          .select()
+          .from(transactions)
+          .where(and(eq(transactions.workspaceId, workspace.id), eq(transactions.projectId, project.id)));
+        const current = receivedIncome(txRows).reduce((total, tx) => total + tx.amountMinor, 0);
+        const delta = input.paidMinor - current;
+        let invoicesUpdated = 0;
+
+        if (delta > 0) {
+          const projectDocs = (
+            await db
+              .select()
+              .from(documents)
+              .where(and(eq(documents.workspaceId, workspace.id), eq(documents.projectId, project.id)))
+          )
+            .filter(doc => doc.type === "invoice" && !["void", "draft"].includes(doc.status))
+            .sort((a, b) => a.issueDate.localeCompare(b.issueDate) || a.id - b.id);
+          const paidMap = paidByDocument(txRows);
+          let remaining = delta;
+          for (const doc of projectDocs) {
+            if (remaining <= 0) break;
+            const balance = Math.max(0, doc.totalMinor - (paidMap.get(doc.id) ?? 0));
+            const applied = Math.min(remaining, balance);
+            if (applied <= 0) continue;
+            await db.insert(transactions).values({
+              workspaceId: workspace.id,
+              kind: "income",
+              clientId: project.clientId,
+              projectId: project.id,
+              invoiceId: doc.id,
+              occurredOn: day,
+              amountMinor: applied,
+              description: `Payment for ${doc.number}`,
+              status: "received",
+              createdBy: userId,
+            });
+            await syncInvoiceStatus(db, doc.id);
+            invoicesUpdated += 1;
+            remaining -= applied;
+          }
+          if (remaining > 0) {
+            await db.insert(transactions).values({
+              workspaceId: workspace.id,
+              kind: "income",
+              clientId: project.clientId,
+              projectId: project.id,
+              occurredOn: day,
+              amountMinor: remaining,
+              description: `Project payment — ${project.name}`,
+              status: "received",
+              createdBy: userId,
+            });
+          }
+        } else if (delta < 0) {
+          let reduce = -delta;
+          const payments = receivedIncome(txRows)
+            .slice()
+            .sort((a, b) => b.occurredOn.localeCompare(a.occurredOn) || b.id - a.id);
+          for (const tx of payments) {
+            if (reduce <= 0) break;
+            const take = Math.min(reduce, tx.amountMinor);
+            if (take === tx.amountMinor) await db.delete(transactions).where(eq(transactions.id, tx.id));
+            else await db.update(transactions).set({ amountMinor: tx.amountMinor - take }).where(eq(transactions.id, tx.id));
+            if (tx.invoiceId) {
+              await syncInvoiceStatus(db, tx.invoiceId);
+              invoicesUpdated += 1;
+            }
+            reduce -= take;
+          }
+        }
+
+        await audit(db, workspace.id, userId, "project.paid", "project", project.id, {
+          beforeMinor: current,
+          afterMinor: input.paidMinor,
+          day,
+        });
+        await logActivity(
+          db,
+          workspace.id,
+          userId,
+          "project.paid",
+          `Payments for ${project.name} set to ${(input.paidMinor / 100).toFixed(2)} USD`,
+          { entityType: "project", entityId: project.id, amountMinor: input.paidMinor }
+        );
+        return { ok: true, receivedMinor: input.paidMinor, invoicesUpdated };
+      }),
+
+    assign: protectedProcedure
+      .input(z.object({ projectId: intId, userId: intId, role: z.string().trim().max(80).default("Contributor") }))
+      .mutation(async ({ ctx, input }) => {
+        const { db, workspace, role } = await actor(ctx);
+        requireArea(role, "projects");
+        if (!can(role, "team")) throw new TRPCError({ code: "FORBIDDEN", message: "Only owners and admins can assign team members" });
+        const [project] = await db
+          .select({ id: projects.id })
+          .from(projects)
+          .where(and(eq(projects.id, input.projectId), eq(projects.workspaceId, workspace.id)))
+          .limit(1);
+        if (!project) throw new TRPCError({ code: "NOT_FOUND", message: "Project not found" });
+        const [member] = await db
+          .select({ id: workspaceMembers.id })
+          .from(workspaceMembers)
+          .where(and(eq(workspaceMembers.workspaceId, workspace.id), eq(workspaceMembers.userId, input.userId)))
+          .limit(1);
+        if (!member) throw new TRPCError({ code: "BAD_REQUEST", message: "That user is not in this workspace" });
+        await db
+          .insert(projectMembers)
+          .values({ projectId: input.projectId, userId: input.userId, role: input.role })
+          .onDuplicateKeyUpdate({ set: { role: input.role } });
+        return { ok: true };
+      }),
+
+    unassign: protectedProcedure
+      .input(z.object({ projectId: intId, userId: intId }))
+      .mutation(async ({ ctx, input }) => {
+        const { db, workspace, role } = await actor(ctx);
+        requireArea(role, "projects");
+        if (!can(role, "team")) throw new TRPCError({ code: "FORBIDDEN", message: "Only owners and admins can change assignments" });
+        const [project] = await db
+          .select({ id: projects.id })
+          .from(projects)
+          .where(and(eq(projects.id, input.projectId), eq(projects.workspaceId, workspace.id)))
+          .limit(1);
+        if (!project) throw new TRPCError({ code: "NOT_FOUND", message: "Project not found" });
+        await db
+          .delete(projectMembers)
+          .where(and(eq(projectMembers.projectId, input.projectId), eq(projectMembers.userId, input.userId)));
+        return { ok: true };
+      }),
+  }),
+
+  /* ---------------- transactions ---------------- */
+  transactions: router({
+    list: protectedProcedure
+      .input(
+        z
+          .object({
+            kind: z.enum(["income", "expense"]).optional(),
+            q: z.string().trim().max(120).optional(),
+            from: dateString.optional(),
+            to: dateString.optional(),
+            status: z.enum(["received", "pending", "refunded", "cancelled"]).optional(),
+            clientId: optionalId,
+            projectId: optionalId,
+            category: z.string().trim().max(80).optional(),
+            limit: z.number().int().min(1).max(500).default(200),
+          })
+          .optional()
+      )
+      .query(async ({ ctx, input }) => {
+        const { db, workspace, role } = await actor(ctx);
+        requireArea(role, "finance");
+        const conditions = [eq(transactions.workspaceId, workspace.id)];
+        if (input?.kind) conditions.push(eq(transactions.kind, input.kind));
+        if (input?.status) conditions.push(eq(transactions.status, input.status));
+        if (input?.clientId) conditions.push(eq(transactions.clientId, input.clientId));
+        if (input?.projectId) conditions.push(eq(transactions.projectId, input.projectId));
+        if (input?.category) conditions.push(eq(transactions.category, input.category));
+        if (input?.from) conditions.push(gte(transactions.occurredOn, input.from));
+        if (input?.to) conditions.push(lte(transactions.occurredOn, input.to));
+        if (input?.q) {
+          const needle = `%${input.q}%`;
+          conditions.push(
+            or(like(transactions.description, needle), like(transactions.reference, needle), like(transactions.method, needle))!
+          );
+        }
+        const rows = await db
+          .select()
+          .from(transactions)
+          .where(and(...conditions))
+          .orderBy(desc(transactions.occurredOn), desc(transactions.id))
+          .limit(input?.limit ?? 200);
+        const clientRows = await db
+          .select({ id: clients.id, name: clients.name })
+          .from(clients)
+          .where(eq(clients.workspaceId, workspace.id));
+        const projectRows = await db
+          .select({ id: projects.id, name: projects.name })
+          .from(projects)
+          .where(eq(projects.workspaceId, workspace.id));
+        const clientMap = new Map(clientRows.map(row => [row.id, row.name]));
+        const projectMap = new Map(projectRows.map(row => [row.id, row.name]));
+        return rows.map(tx => ({
+          ...tx,
+          clientName: tx.clientId ? clientMap.get(tx.clientId) ?? null : null,
+          projectName: tx.projectId ? projectMap.get(tx.projectId) ?? null : null,
+        }));
+      }),
+
+    summary: protectedProcedure
+      .input(
+        z
+          .object({ from: dateString.optional(), to: dateString.optional(), kind: z.enum(["income", "expense"]).optional() })
+          .optional()
+      )
+      .query(async ({ ctx, input }) => {
+        const { db, workspace, role } = await actor(ctx);
+        requireArea(role, "finance");
+        const rows = await loadTransactions(db, workspace.id);
+        const inRange = rows.filter(tx => (!input?.from || tx.occurredOn >= input.from) && (!input?.to || tx.occurredOn <= input.to));
+        const income = receivedIncome(inRange);
+        const expenses = recordedExpenses(inRange);
+        const byCategory = new Map<string, number>();
+        for (const tx of expenses) {
+          const key = tx.category || "Other expenses";
+          byCategory.set(key, (byCategory.get(key) ?? 0) + tx.amountMinor);
+        }
+        const byMethod = new Map<string, number>();
+        for (const tx of income) {
+          const key = tx.method || "Unspecified";
+          byMethod.set(key, (byMethod.get(key) ?? 0) + tx.amountMinor);
+        }
+        return {
+          revenueMinor: income.reduce((t, tx) => t + tx.amountMinor, 0),
+          expenseMinor: expenses.reduce((t, tx) => t + tx.amountMinor, 0),
+          pendingIncomeMinor: inRange.filter(tx => tx.kind === "income" && tx.status === "pending").reduce((t, tx) => t + tx.amountMinor, 0),
+          byCategory: [...byCategory.entries()].map(([name, value]) => ({ name, value })),
+          byMethod: [...byMethod.entries()].map(([name, value]) => ({ name, value })),
+          count: inRange.length,
+        };
+      }),
+
+    create: protectedProcedure
+      .input(
+        z.object({
+          kind: z.enum(["income", "expense"]),
+          occurredOn: dateString,
+          amountMinor: money.refine(value => value !== 0, "Amount cannot be zero"),
+          clientId: optionalId,
+          projectId: optionalId,
+          serviceId: optionalId,
+          category: shortText(80),
+          method: shortText(40),
+          reference: shortText(120),
+          description: shortText(2000),
+          status: z.enum(["received", "pending", "refunded", "cancelled"]).default("received"),
+          receiptUrl: shortText(2048),
+        })
+      )
+      .mutation(async ({ ctx, input }) => {
+        const { db, workspace, role, userId } = await actor(ctx);
+        requireArea(role, "finance");
+        if (input.kind === "expense" && !input.category) {
+          throw new TRPCError({ code: "BAD_REQUEST", message: "Expense category is required" });
+        }
+        if (input.category && !EXPENSE_CATEGORIES.includes(input.category as (typeof EXPENSE_CATEGORIES)[number]) && input.kind === "expense") {
+          throw new TRPCError({ code: "BAD_REQUEST", message: "Unknown expense category" });
+        }
+        await assertLinks(db, workspace.id, { clientId: input.clientId, projectId: input.projectId });
+        const [inserted] = await db.insert(transactions).values({
+          workspaceId: workspace.id,
+          kind: input.kind,
+          clientId: input.clientId ?? null,
+          projectId: input.projectId ?? null,
+          serviceId: input.serviceId ?? null,
+          occurredOn: input.occurredOn,
+          amountMinor: input.amountMinor,
+          method: input.method ?? null,
+          reference: input.reference ?? null,
+          description: input.description ?? null,
+          category: input.kind === "expense" ? input.category ?? "Other expenses" : null,
+          status: input.status,
+          receiptUrl: input.receiptUrl ?? null,
+          createdBy: userId,
+        });
+        const id = inserted.insertId;
+        const label = input.kind === "income" ? "Payment received" : "Expense recorded";
+        await logActivity(db, workspace.id, userId, `${input.kind}.created`, `${label}: ${input.description ?? input.category ?? "transaction"}`, {
+          entityType: "transaction",
+          entityId: id,
+          amountMinor: input.amountMinor,
+        });
+        if (input.kind === "income" && input.status === "received") {
+          await notify(db, workspace.id, "payment", "Payment received", `${input.description ?? "Income"} recorded.`, "/finance");
+        }
+        return { id };
+      }),
+
+    update: protectedProcedure
+      .input(
+        z.object({
+          id: intId,
+          occurredOn: dateString.optional(),
+          amountMinor: money.optional(),
+          category: shortText(80),
+          method: shortText(40),
+          reference: shortText(120),
+          description: shortText(2000),
+          status: z.enum(["received", "pending", "refunded", "cancelled"]).optional(),
+          clientId: optionalId,
+          projectId: optionalId,
+          reason: z.string().trim().max(300).optional(),
+        })
+      )
+      .mutation(async ({ ctx, input }) => {
+        const { db, workspace, role, userId } = await actor(ctx);
+        requireArea(role, "finance");
+        const [existing] = await db
+          .select()
+          .from(transactions)
+          .where(and(eq(transactions.id, input.id), eq(transactions.workspaceId, workspace.id)))
+          .limit(1);
+        if (!existing) throw new TRPCError({ code: "NOT_FOUND", message: "Transaction not found" });
+        const patch: Record<string, unknown> = {};
+        for (const key of ["occurredOn", "amountMinor", "category", "method", "reference", "description", "status", "clientId", "projectId"] as const) {
+          if (input[key] !== undefined) patch[key] = input[key];
+        }
+        if (Object.keys(patch).length === 0) return { ok: true };
+        await assertLinks(db, workspace.id, { clientId: patch.clientId as number | null, projectId: patch.projectId as number | null });
+        await db.update(transactions).set(patch).where(eq(transactions.id, input.id));
+        await audit(db, workspace.id, userId, "transaction.update", "transaction", input.id, {
+          reason: input.reason ?? null,
+          before: existing,
+          after: patch,
+        });
+        await logActivity(db, workspace.id, userId, "transaction.updated", `Transaction corrected${input.reason ? `: ${input.reason}` : ""}`, {
+          entityType: "transaction",
+          entityId: input.id,
+        });
+        return { ok: true };
+      }),
+  }),
+
+  /* ---------------- documents ---------------- */
+  documents: router({
+    list: protectedProcedure
+      .input(
+        z
+          .object({
+            type: documentType.optional(),
+            status: documentStatus.optional(),
+            clientId: optionalId,
+            q: z.string().trim().max(120).optional(),
+          })
+          .optional()
+      )
+      .query(async ({ ctx, input }) => {
+        const { db, workspace, role } = await actor(ctx);
+        requireArea(role, "finance");
+        const conditions = [eq(documents.workspaceId, workspace.id)];
+        if (input?.type) conditions.push(eq(documents.type, input.type));
+        if (input?.status) conditions.push(eq(documents.status, input.status));
+        if (input?.clientId) conditions.push(eq(documents.clientId, input.clientId));
+        if (input?.q) {
+          const needle = `%${input.q}%`;
+          conditions.push(or(like(documents.number, needle), like(documents.notes, needle))!);
+        }
+        const rows = await db.select().from(documents).where(and(...conditions)).orderBy(desc(documents.id));
+        const [txs, clientRows] = await Promise.all([
+          loadTransactions(db, workspace.id),
+          db.select({ id: clients.id, name: clients.name }).from(clients).where(eq(clients.workspaceId, workspace.id)),
+        ]);
+        const paid = paidByDocument(txs);
+        const clientMap = new Map(clientRows.map(row => [row.id, row.name]));
+        return rows.map(doc => ({
+          ...doc,
+          clientName: clientMap.get(doc.clientId) ?? "Unknown client",
+          paidMinor: paid.get(doc.id) ?? 0,
+          balanceMinor: Math.max(0, doc.totalMinor - (paid.get(doc.id) ?? 0)),
+        }));
+      }),
+
+    get: protectedProcedure.input(z.object({ id: intId })).query(async ({ ctx, input }) => {
+      const { db, workspace, role } = await actor(ctx);
+      requireArea(role, "finance");
+      const [doc] = await db
+        .select()
+        .from(documents)
+        .where(and(eq(documents.id, input.id), eq(documents.workspaceId, workspace.id)))
+        .limit(1);
+      if (!doc) throw new TRPCError({ code: "NOT_FOUND", message: "Document not found" });
+      const [items, client, txRows, project] = await Promise.all([
+        db.select().from(documentItems).where(eq(documentItems.documentId, doc.id)).orderBy(asc(documentItems.sortOrder)),
+        db.select().from(clients).where(eq(clients.id, doc.clientId)).limit(1),
+        db.select().from(transactions).where(and(eq(transactions.workspaceId, workspace.id), eq(transactions.invoiceId, doc.id))),
+        doc.projectId
+          ? db.select().from(projects).where(eq(projects.id, doc.projectId)).limit(1)
+          : Promise.resolve([]),
+      ]);
+      const paidMinor = receivedIncome(txRows).reduce((t, tx) => t + tx.amountMinor, 0);
+      return {
+        document: doc,
+        items,
+        client: client[0] ?? null,
+        project: project[0] ?? null,
+        payments: txRows,
+        paidMinor,
+        balanceMinor: Math.max(0, doc.totalMinor - paidMinor),
+      };
+    }),
+
+    pdf: protectedProcedure.input(z.object({ id: intId })).mutation(async ({ ctx, input }) => {
+      const { db, workspace, role } = await actor(ctx);
+      requireArea(role, "finance");
+      const [doc] = await db
+        .select()
+        .from(documents)
+        .where(and(eq(documents.id, input.id), eq(documents.workspaceId, workspace.id)))
+        .limit(1);
+      if (!doc) throw new TRPCError({ code: "NOT_FOUND", message: "Document not found" });
+      const [itemRows, clientRows, projectRows, paymentRows] = await Promise.all([
+        db.select().from(documentItems).where(eq(documentItems.documentId, doc.id)).orderBy(asc(documentItems.sortOrder)),
+        db.select().from(clients).where(eq(clients.id, doc.clientId)).limit(1),
+        doc.projectId ? db.select().from(projects).where(eq(projects.id, doc.projectId)).limit(1) : Promise.resolve([]),
+        db.select().from(transactions).where(and(eq(transactions.workspaceId, workspace.id), eq(transactions.invoiceId, doc.id))),
+      ]);
+      const client = clientRows[0];
+      if (!client) throw new TRPCError({ code: "BAD_REQUEST", message: "Client missing for this document" });
+
+      let items = itemRows.map(item => ({
+        description: item.description,
+        quantity: item.quantity,
+        unitPriceMinor: item.unitPriceMinor,
+      }));
+      let subtotalMinor = doc.subtotalMinor;
+      let discountMinor = doc.discountMinor;
+      let totalMinor = doc.totalMinor;
+      let paidMinor = receivedIncome(paymentRows).reduce((total, tx) => total + tx.amountMinor, 0);
+      let summaryLines: { label: string; value: string }[] | undefined;
+
+      if (doc.type === "statement") {
+        const [clientDocs, clientTx] = await Promise.all([
+          db.select().from(documents).where(and(eq(documents.workspaceId, workspace.id), eq(documents.clientId, doc.clientId))),
+          db.select().from(transactions).where(and(eq(transactions.workspaceId, workspace.id), eq(transactions.clientId, doc.clientId))),
+        ]);
+        const paidMap = paidByDocument(clientTx);
+        const invoices = clientDocs.filter(row => row.type === "invoice" && row.status !== "void" && row.status !== "draft");
+        items = invoices.map(row => ({
+          description: `${row.number} · issued ${row.issueDate}${row.dueDate ? ` · due ${row.dueDate}` : ""} · ${row.status}`,
+          quantity: 1,
+          unitPriceMinor: row.totalMinor,
+        }));
+        subtotalMinor = invoices.reduce((total, row) => total + row.totalMinor, 0);
+        discountMinor = 0;
+        totalMinor = subtotalMinor;
+        paidMinor = invoices.reduce((total, row) => total + (paidMap.get(row.id) ?? 0), 0);
+        summaryLines = [
+          { label: "Invoices issued", value: String(invoices.length) },
+          { label: "Balance owing", value: `USD ${(Math.max(0, totalMinor - paidMinor) / 100).toLocaleString("en-US", { minimumFractionDigits: 2 })}` },
+        ];
+      }
+
+      const bytes = await renderDocumentPdf({
+        kind: doc.type,
+        number: doc.number,
+        issueDate: doc.issueDate,
+        dueDate: doc.dueDate,
+        status: doc.status,
+        company: { name: workspace.name, website: workspace.websiteUrl, logoUrl: workspace.logoUrl ?? null },
+        client: {
+          name: client.name,
+          company: client.company,
+          email: client.email,
+          phone: client.phone,
+          location: client.location,
+        },
+        project: projectRows[0] ? { code: projectRows[0].code, name: projectRows[0].name } : null,
+        items,
+        subtotalMinor,
+        discountMinor,
+        taxPercent: doc.taxPercent,
+        totalMinor,
+        paidMinor,
+        notes: doc.notes,
+        paymentInstructions: doc.paymentInstructions,
+        summaryLines,
+      });
+
+      return { filename: `${doc.number}.pdf`, base64: Buffer.from(bytes).toString("base64") };
+    }),
+
+    create: protectedProcedure
+      .input(
+        z.object({
+          type: documentType.default("invoice"),
+          clientId: intId,
+          projectId: optionalId,
+          issueDate: dateString,
+          dueDate: optionalDate,
+          discountMinor: nonNegativeMoney.default(0),
+          taxPercent: z.number().int().min(0).max(100).default(0),
+          notes: shortText(2000),
+          paymentInstructions: shortText(2000),
+          items: z
+            .array(
+              z.object({
+                description: z.string().trim().min(1).max(400),
+                quantity: z.number().int().min(1).max(10000).default(1),
+                unitPriceMinor: nonNegativeMoney.default(0),
+              })
+            )
+            .min(1)
+            .max(50),
+        })
+      )
+      .mutation(async ({ ctx, input }) => {
+        const { db, workspace, role, userId } = await actor(ctx);
+        requireArea(role, "finance");
+        const [client] = await db
+          .select({ id: clients.id, name: clients.name })
+          .from(clients)
+          .where(and(eq(clients.id, input.clientId), eq(clients.workspaceId, workspace.id)))
+          .limit(1);
+        if (!client) throw new TRPCError({ code: "BAD_REQUEST", message: "Client not found in this workspace" });
+        if (input.projectId) {
+          const [project] = await db
+            .select({ id: projects.id, clientId: projects.clientId })
+            .from(projects)
+            .where(and(eq(projects.id, input.projectId), eq(projects.workspaceId, workspace.id)))
+            .limit(1);
+          if (!project) throw new TRPCError({ code: "BAD_REQUEST", message: "Project not found" });
+          if (project.clientId !== input.clientId) {
+            throw new TRPCError({ code: "BAD_REQUEST", message: "That project belongs to a different client" });
+          }
+        }
+        const subtotal = input.items.reduce((total, item) => total + item.quantity * item.unitPriceMinor, 0);
+        const discounted = Math.max(0, subtotal - input.discountMinor);
+        const total = Math.round(discounted + (discounted * input.taxPercent) / 100);
+        const [inserted] = await db.insert(documents).values({
+          workspaceId: workspace.id,
+          type: input.type,
+          number: `TMP-${Date.now().toString(36).toUpperCase()}`,
+          clientId: input.clientId,
+          projectId: input.projectId ?? null,
+          status: "draft",
+          issueDate: input.issueDate,
+          dueDate: input.dueDate ?? null,
+          subtotalMinor: subtotal,
+          discountMinor: input.discountMinor,
+          taxPercent: input.taxPercent,
+          totalMinor: total,
+          notes: input.notes ?? null,
+          paymentInstructions: input.paymentInstructions ?? null,
+          createdBy: userId,
+        });
+        const id = inserted.insertId;
+        const prefix = { quotation: "QT", invoice: "INV", receipt: "RCT", statement: "STMT", proposal: "PROP" }[input.type];
+        const number = `${prefix}-${input.issueDate.slice(0, 4)}-${String(1000 + id).slice(1)}`;
+        await db.update(documents).set({ number }).where(eq(documents.id, id));
+        await db.insert(documentItems).values(
+          input.items.map((item, index) => ({
+            documentId: id,
+            description: item.description,
+            quantity: item.quantity,
+            unitPriceMinor: item.unitPriceMinor,
+            sortOrder: index,
+          }))
+        );
+        await logActivity(db, workspace.id, userId, `${input.type}.created`, `${input.type} ${number} created for ${client.name}`, {
+          entityType: "document",
+          entityId: id,
+          amountMinor: total,
+        });
+        await notify(db, workspace.id, "document", `${input.type} ${number}`, `Created for ${client.name}.`, `/documents?doc=${id}`);
+        return { id, number };
+      }),
+
+    update: protectedProcedure
+      .input(
+        z.object({
+          id: intId,
+          clientId: intId.optional(),
+          projectId: optionalId,
+          issueDate: dateString.optional(),
+          dueDate: optionalDate,
+          discountMinor: nonNegativeMoney.optional(),
+          taxPercent: z.number().int().min(0).max(100).optional(),
+          notes: shortText(2000),
+          paymentInstructions: shortText(2000),
+          items: z
+            .array(
+              z.object({
+                description: z.string().trim().min(1).max(400),
+                quantity: z.number().int().min(1).max(10000).default(1),
+                unitPriceMinor: nonNegativeMoney.default(0),
+              })
+            )
+            .min(1)
+            .max(50)
+            .optional(),
+        })
+      )
+      .mutation(async ({ ctx, input }) => {
+        const { db, workspace, role, userId } = await actor(ctx);
+        requireArea(role, "finance");
+        const [doc] = await db
+          .select()
+          .from(documents)
+          .where(and(eq(documents.id, input.id), eq(documents.workspaceId, workspace.id)))
+          .limit(1);
+        if (!doc) throw new TRPCError({ code: "NOT_FOUND", message: "Document not found" });
+        if (doc.status === "void") {
+          throw new TRPCError({ code: "BAD_REQUEST", message: "Void documents cannot be edited — create a new one instead." });
+        }
+        const paymentRows = await db.select().from(transactions).where(eq(transactions.invoiceId, doc.id));
+        const alreadyPaidMinor = receivedIncome(paymentRows).reduce((total, tx) => total + tx.amountMinor, 0);
+        if (alreadyPaidMinor > 0 || doc.status === "paid") {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: "Payments are already recorded against this document, so it can no longer be edited. Void it and issue a new one.",
+          });
+        }
+
+        const clientId = input.clientId ?? doc.clientId;
+        const [client] = await db
+          .select({ id: clients.id, name: clients.name })
+          .from(clients)
+          .where(and(eq(clients.id, clientId), eq(clients.workspaceId, workspace.id)))
+          .limit(1);
+        if (!client) throw new TRPCError({ code: "BAD_REQUEST", message: "Client not found in this workspace" });
+
+        const projectId = input.projectId === undefined ? doc.projectId : input.projectId ?? null;
+        if (projectId) {
+          const [project] = await db
+            .select({ id: projects.id, clientId: projects.clientId })
+            .from(projects)
+            .where(and(eq(projects.id, projectId), eq(projects.workspaceId, workspace.id)))
+            .limit(1);
+          if (!project) throw new TRPCError({ code: "BAD_REQUEST", message: "Project not found" });
+          if (project.clientId !== clientId) {
+            throw new TRPCError({ code: "BAD_REQUEST", message: "That project belongs to a different client" });
+          }
+        }
+
+        const existingItems = input.items
+          ? input.items
+          : (
+              await db
+                .select()
+                .from(documentItems)
+                .where(eq(documentItems.documentId, doc.id))
+                .orderBy(asc(documentItems.sortOrder))
+            ).map(item => ({ description: item.description, quantity: item.quantity, unitPriceMinor: item.unitPriceMinor }));
+        if (existingItems.length === 0) {
+          throw new TRPCError({ code: "BAD_REQUEST", message: "Add at least one line item" });
+        }
+
+        const subtotal = existingItems.reduce((total, item) => total + item.quantity * item.unitPriceMinor, 0);
+        const discountMinor = input.discountMinor ?? doc.discountMinor;
+        const taxPercent = input.taxPercent ?? doc.taxPercent;
+        const discounted = Math.max(0, subtotal - discountMinor);
+        const total = Math.round(discounted + (discounted * taxPercent) / 100);
+
+        await db
+          .update(documents)
+          .set({
+            clientId,
+            projectId,
+            issueDate: input.issueDate ?? doc.issueDate,
+            dueDate: input.dueDate === undefined ? doc.dueDate : input.dueDate ?? null,
+            subtotalMinor: subtotal,
+            discountMinor,
+            taxPercent,
+            totalMinor: total,
+            notes: input.notes === undefined ? doc.notes : input.notes ?? null,
+            paymentInstructions:
+              input.paymentInstructions === undefined ? doc.paymentInstructions : input.paymentInstructions ?? null,
+          })
+          .where(eq(documents.id, doc.id));
+
+        if (input.items) {
+          await db.delete(documentItems).where(eq(documentItems.documentId, doc.id));
+          await db.insert(documentItems).values(
+            input.items.map((item, index) => ({
+              documentId: doc.id,
+              description: item.description,
+              quantity: item.quantity,
+              unitPriceMinor: item.unitPriceMinor,
+              sortOrder: index,
+            }))
+          );
+        }
+
+        await audit(db, workspace.id, userId, "document.update", "document", doc.id, {
+          before: { subtotalMinor: doc.subtotalMinor, totalMinor: doc.totalMinor, clientId: doc.clientId },
+          after: { subtotalMinor: subtotal, totalMinor: total, clientId },
+        });
+        await logActivity(db, workspace.id, userId, `${doc.type}.updated`, `${doc.type} ${doc.number} updated for ${client.name}`, {
+          entityType: "document",
+          entityId: doc.id,
+          amountMinor: total,
+        });
+        return { ok: true, totalMinor: total };
+      }),
+
+    setStatus: protectedProcedure
+      .input(z.object({ id: intId, status: documentStatus }))
+      .mutation(async ({ ctx, input }) => {
+        const { db, workspace, role, userId } = await actor(ctx);
+        requireArea(role, "finance");
+        const [doc] = await db
+          .select()
+          .from(documents)
+          .where(and(eq(documents.id, input.id), eq(documents.workspaceId, workspace.id)))
+          .limit(1);
+        if (!doc) throw new TRPCError({ code: "NOT_FOUND", message: "Document not found" });
+        if (input.status === "paid") {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: "Invoices become paid only when payments are recorded against them.",
+          });
+        }
+        await db.update(documents).set({ status: input.status }).where(eq(documents.id, input.id));
+        await audit(db, workspace.id, userId, "document.status", "document", input.id, { from: doc.status, to: input.status });
+        return { ok: true };
+      }),
+
+    recordPayment: protectedProcedure
+      .input(
+        z.object({
+          documentId: intId,
+          amountMinor: nonNegativeMoney.refine(value => value > 0, "Payment must be greater than zero"),
+          occurredOn: dateString,
+          method: shortText(40),
+          reference: shortText(120),
+        })
+      )
+      .mutation(async ({ ctx, input }) => {
+        const { db, workspace, role, userId } = await actor(ctx);
+        requireArea(role, "finance");
+        const [doc] = await db
+          .select()
+          .from(documents)
+          .where(and(eq(documents.id, input.documentId), eq(documents.workspaceId, workspace.id)))
+          .limit(1);
+        if (!doc) throw new TRPCError({ code: "NOT_FOUND", message: "Document not found" });
+        if (doc.type !== "invoice") throw new TRPCError({ code: "BAD_REQUEST", message: "Payments apply to invoices" });
+        if (doc.status === "void") throw new TRPCError({ code: "BAD_REQUEST", message: "This invoice is void" });
+        const [inserted] = await db.insert(transactions).values({
+          workspaceId: workspace.id,
+          kind: "income",
+          clientId: doc.clientId,
+          projectId: doc.projectId,
+          invoiceId: doc.id,
+          occurredOn: input.occurredOn,
+          amountMinor: input.amountMinor,
+          method: input.method ?? null,
+          reference: input.reference ?? null,
+          description: `Payment for ${doc.number}`,
+          status: "received",
+          createdBy: userId,
+        });
+        await syncInvoiceStatus(db, doc.id);
+        const [client] = await db.select({ name: clients.name }).from(clients).where(eq(clients.id, doc.clientId)).limit(1);
+        await logActivity(db, workspace.id, userId, "payment.received", `Payment received for ${doc.number}`, {
+          entityType: "document",
+          entityId: doc.id,
+          amountMinor: input.amountMinor,
+        });
+        await notify(db, workspace.id, "payment", "Payment received", `${client?.name ?? "Client"} paid ${doc.number}.`, `/documents?doc=${doc.id}`);
+        return { id: inserted.insertId };
+      }),
+  }),
+
+  /* ---------------- reports ---------------- */
+  reports: protectedProcedure
+    .input(z.object({ from: dateString, to: dateString }))
+    .query(async ({ ctx, input }) => {
+      const { db, workspace, role } = await actor(ctx);
+      requireArea(role, "finance");
+      if (input.from > input.to) throw new TRPCError({ code: "BAD_REQUEST", message: "Start date must be before the end date" });
+      const [txs, docs, clientRows, projectRows, serviceRows] = await Promise.all([
+        loadTransactions(db, workspace.id),
+        loadDocuments(db, workspace.id),
+        db.select().from(clients).where(eq(clients.workspaceId, workspace.id)),
+        db.select().from(projects).where(eq(projects.workspaceId, workspace.id)),
+        db.select().from(services).where(eq(services.workspaceId, workspace.id)),
+      ]);
+      const inRange = txs.filter(tx => tx.occurredOn >= input.from && tx.occurredOn <= input.to);
+      const income = receivedIncome(inRange);
+      const expenses = recordedExpenses(inRange);
+      const paid = paidByDocument(txs);
+      const serviceMap = new Map(serviceRows.map(service => [service.id, service.name]));
+      const clientMap = new Map(clientRows.map(client => [client.id, client.name]));
+
+      const expenseByCategory = new Map<string, number>();
+      for (const tx of expenses) {
+        const key = tx.category || "Other expenses";
+        expenseByCategory.set(key, (expenseByCategory.get(key) ?? 0) + tx.amountMinor);
+      }
+      const revenueByService = new Map<string, number>();
+      for (const tx of income) {
+        const key = tx.serviceId ? serviceMap.get(tx.serviceId) ?? "Unassigned" : "Unassigned";
+        revenueByService.set(key, (revenueByService.get(key) ?? 0) + tx.amountMinor);
+      }
+      const daily = new Map<string, { date: string; revenue: number; expenses: number }>();
+      for (const tx of income) {
+        const entry = daily.get(tx.occurredOn) ?? { date: tx.occurredOn, revenue: 0, expenses: 0 };
+        entry.revenue += tx.amountMinor;
+        daily.set(tx.occurredOn, entry);
+      }
+      for (const tx of expenses) {
+        const entry = daily.get(tx.occurredOn) ?? { date: tx.occurredOn, revenue: 0, expenses: 0 };
+        entry.expenses += tx.amountMinor;
+        daily.set(tx.occurredOn, entry);
+      }
+
+      return {
+        range: input,
+        totals: {
+          revenueMinor: income.reduce((t, tx) => t + tx.amountMinor, 0),
+          expenseMinor: expenses.reduce((t, tx) => t + tx.amountMinor, 0),
+          netMinor: income.reduce((t, tx) => t + tx.amountMinor, 0) - expenses.reduce((t, tx) => t + tx.amountMinor, 0),
+          incomeCount: income.length,
+          expenseCount: expenses.length,
+        },
+        expenseByCategory: [...expenseByCategory.entries()].map(([name, value]) => ({ name, value })).sort((a, b) => b.value - a.value),
+        revenueByService: [...revenueByService.entries()].map(([name, value]) => ({ name, value })).sort((a, b) => b.value - a.value),
+        daily: [...daily.values()].sort((a, b) => a.date.localeCompare(b.date)),
+        transactions: inRange
+          .slice()
+          .sort((a, b) => b.occurredOn.localeCompare(a.occurredOn))
+          .map(tx => ({
+            ...tx,
+            clientName: tx.clientId ? clientMap.get(tx.clientId) ?? null : null,
+            serviceName: tx.serviceId ? serviceMap.get(tx.serviceId) ?? null : null,
+          })),
+        outstanding: openInvoices(docs)
+          .map(doc => ({
+            id: doc.id,
+            number: doc.number,
+            clientId: doc.clientId,
+            clientName: clientMap.get(doc.clientId) ?? "Unknown client",
+            dueDate: doc.dueDate,
+            totalMinor: doc.totalMinor,
+            paidMinor: paid.get(doc.id) ?? 0,
+            balanceMinor: Math.max(0, doc.totalMinor - (paid.get(doc.id) ?? 0)),
+            overdue: Boolean(doc.dueDate && String(doc.dueDate) < today()),
+          }))
+          .filter(row => row.balanceMinor > 0)
+          .sort((a, b) => b.balanceMinor - a.balanceMinor),
+        projectProfitability: projectRows.map(project => {
+          const projectIncome = receivedIncome(txs).filter(tx => tx.projectId === project.id).reduce((t, tx) => t + tx.amountMinor, 0);
+          const projectExpense = recordedExpenses(txs).filter(tx => tx.projectId === project.id).reduce((t, tx) => t + tx.amountMinor, 0);
+          return {
+            id: project.id,
+            code: project.code,
+            name: project.name,
+            clientName: clientMap.get(project.clientId) ?? "Unknown client",
+            status: project.status,
+            budgetMinor: project.budgetMinor,
+            receivedMinor: projectIncome,
+            expenseMinor: projectExpense,
+            marginMinor: projectIncome - projectExpense,
+          };
+        }),
+        acquisitions: clientRows
+          .filter(client => {
+            const created = client.createdAt.toISOString().slice(0, 10);
+            return created >= input.from && created <= input.to;
+          })
+          .map(client => ({
+            id: client.id,
+            code: client.code,
+            name: client.name,
+            type: client.type,
+            createdAt: client.createdAt.toISOString().slice(0, 10),
+          })),
+      };
+    }),
+
+  /* ---------------- team ---------------- */
+  team: router({
+    list: protectedProcedure.query(async ({ ctx }) => {
+      const { db, workspace, role } = await actor(ctx);
+      requireArea(role, "team");
+      const rows = await db
+        .select({
+          id: workspaceMembers.id,
+          userId: workspaceMembers.userId,
+          role: workspaceMembers.role,
+          title: workspaceMembers.title,
+          joinedAt: workspaceMembers.createdAt,
+          name: users.name,
+          email: users.email,
+          lastSignedIn: users.lastSignedIn,
+        })
+        .from(workspaceMembers)
+        .leftJoin(users, eq(users.id, workspaceMembers.userId))
+        .where(eq(workspaceMembers.workspaceId, workspace.id))
+        .orderBy(asc(workspaceMembers.id));
+      const assignments = await db
+        .select({ userId: projectMembers.userId, projectId: projectMembers.projectId, name: projects.name, status: projects.status })
+        .from(projectMembers)
+        .leftJoin(projects, eq(projects.id, projectMembers.projectId))
+        .where(eq(projects.workspaceId, workspace.id));
+      return rows.map(member => ({
+        ...member,
+        projects: assignments.filter(row => row.userId === member.userId).map(row => ({ id: row.projectId, name: row.name, status: row.status })),
+      }));
+    }),
+    update: protectedProcedure
+      .input(
+        z.object({
+          userId: intId,
+          role: z.enum(ROLES).optional(),
+          title: shortText(120),
+        })
+      )
+      .mutation(async ({ ctx, input }) => {
+        const { db, workspace, role, userId } = await actor(ctx);
+        requireArea(role, "team");
+        if (input.role === "owner" && role !== "owner") {
+          throw new TRPCError({ code: "FORBIDDEN", message: "Only an owner can grant owner access" });
+        }
+        const [target] = await db
+          .select()
+          .from(workspaceMembers)
+          .where(and(eq(workspaceMembers.workspaceId, workspace.id), eq(workspaceMembers.userId, input.userId)))
+          .limit(1);
+        if (!target) throw new TRPCError({ code: "NOT_FOUND", message: "Team member not found" });
+        if (target.role === "owner" && input.role && input.role !== "owner") {
+          const owners = await db
+            .select({ id: workspaceMembers.id })
+            .from(workspaceMembers)
+            .where(and(eq(workspaceMembers.workspaceId, workspace.id), eq(workspaceMembers.role, "owner")));
+          if (owners.length <= 1) throw new TRPCError({ code: "BAD_REQUEST", message: "The workspace needs at least one owner" });
+        }
+        const patch: Record<string, unknown> = {};
+        if (input.role) patch.role = input.role;
+        if (input.title !== undefined) patch.title = input.title;
+        if (Object.keys(patch).length === 0) return { ok: true };
+        await db.update(workspaceMembers).set(patch).where(eq(workspaceMembers.id, target.id));
+        await audit(db, workspace.id, userId, "team.update", "member", target.id, { before: target, after: patch });
+        return { ok: true };
+      }),
+  }),
+
+  /* ---------------- admin control room ---------------- */
+  admin: router({
+    /** Owner/admin visibility across the whole workspace: people, money, catalogue state and the audit trail. */
+    overview: protectedProcedure.query(async ({ ctx }) => {
+      const { db, workspace, role } = await actor(ctx);
+      if (!can(role, "team")) {
+        throw new TRPCError({ code: "FORBIDDEN", message: "Only owners and admins can open the control room." });
+      }
+      const [fin, clientRows, projectRows, serviceRows, memberRows, userRows, activityRows, auditRows, memoRows] =
+        await Promise.all([
+          financials(db, workspace.id),
+          db.select().from(clients).where(eq(clients.workspaceId, workspace.id)),
+          db.select().from(projects).where(eq(projects.workspaceId, workspace.id)),
+          db.select().from(services).where(eq(services.workspaceId, workspace.id)),
+          db
+            .select({
+              userId: workspaceMembers.userId,
+              role: workspaceMembers.role,
+              title: workspaceMembers.title,
+              joinedAt: workspaceMembers.createdAt,
+              name: users.name,
+              email: users.email,
+              lastSignedIn: users.lastSignedIn,
+            })
+            .from(workspaceMembers)
+            .leftJoin(users, eq(users.id, workspaceMembers.userId))
+            .where(eq(workspaceMembers.workspaceId, workspace.id)),
+          db.select({ id: users.id, name: users.name, email: users.email }).from(users),
+          db
+            .select()
+            .from(activities)
+            .where(eq(activities.workspaceId, workspace.id))
+            .orderBy(desc(activities.id))
+            .limit(40),
+          db
+            .select()
+            .from(auditLogs)
+            .where(eq(auditLogs.workspaceId, workspace.id))
+            .orderBy(desc(auditLogs.id))
+            .limit(40),
+          db
+            .select({ id: assistantMessages.id })
+            .from(assistantMessages)
+            .where(eq(assistantMessages.workspaceId, workspace.id)),
+        ]);
+      const people = new Map(userRows.map(row => [row.id, row.name ?? row.email ?? `User ${row.id}`]));
+      const personName = (id: number | null) => (id ? people.get(id) ?? `User ${id}` : "System");
+      const legacy = await legacyPlaceholderRows(db, workspace.id);
+      const clientName = new Map(clientRows.map(row => [row.id, row.name]));
+
+      return {
+        workspace: {
+          id: workspace.id,
+          name: workspace.name,
+          websiteUrl: workspace.websiteUrl,
+          logoUrl: workspace.logoUrl ?? null,
+        },
+        role,
+        money: {
+          revenueMinor: fin.revenueMinor,
+          expenseMinor: fin.expenseMinor,
+          netMinor: fin.netMinor,
+          outstandingMinor: fin.outstandingMinor,
+          invoiceCount: fin.invoiceCount,
+          paidInvoiceCount: fin.paidInvoiceCount,
+        },
+        counts: {
+          clients: clientRows.length,
+          activeClients: clientRows.filter(client => client.type === "active").length,
+          projects: projectRows.length,
+          activeProjects: projectRows.filter(project =>
+            ["in_progress", "under_review", "awaiting_deposit"].includes(project.status)
+          ).length,
+          services: serviceRows.length,
+          documents: fin.documents.length,
+          transactions: fin.transactions.length,
+          assistantMessages: memoRows.length,
+          placeholders: legacy.length,
+        },
+        members: memberRows.map(row => ({ ...row, lastSignedIn: row.lastSignedIn ?? null })),
+        activity: activityRows.map(row => ({ ...row, actorName: personName(row.actorUserId) })),
+        audit: auditRows.map(row => ({ ...row, actorName: personName(row.actorUserId) })),
+        recentTransactions: fin.transactions
+          .slice()
+          .sort((a, b) => b.occurredOn.localeCompare(a.occurredOn) || b.id - a.id)
+          .slice(0, 8)
+          .map(tx => ({ ...tx, clientName: tx.clientId ? clientName.get(tx.clientId) ?? null : null })),
+        recentDocuments: fin.documents
+          .slice()
+          .sort((a, b) => b.id - a.id)
+          .slice(0, 8)
+          .map(doc => ({
+            ...doc,
+            clientName: clientName.get(doc.clientId) ?? "Unknown client",
+            paidMinor: fin.paidByDocument.get(doc.id) ?? 0,
+            balanceMinor: Math.max(0, doc.totalMinor - (fin.paidByDocument.get(doc.id) ?? 0)),
+          })),
+        legacyPlaceholders: legacy,
+      };
+    }),
+  }),
+
+  /* ---------------- notifications ---------------- */
+  notifications: router({
+    list: protectedProcedure.query(async ({ ctx }) => {
+      const { db, workspace } = await actor(ctx);
+      const rows = await db
+        .select()
+        .from(businessNotifications)
+        .where(eq(businessNotifications.workspaceId, workspace.id))
+        .orderBy(desc(businessNotifications.id))
+        .limit(40);
+      return { rows, unread: rows.filter(row => !row.readAt).length };
+    }),
+    markRead: protectedProcedure.input(z.object({ id: intId })).mutation(async ({ ctx, input }) => {
+      const { db, workspace } = await actor(ctx);
+      await db
+        .update(businessNotifications)
+        .set({ readAt: new Date() })
+        .where(and(eq(businessNotifications.id, input.id), eq(businessNotifications.workspaceId, workspace.id)));
+      return { ok: true };
+    }),
+    markAllRead: protectedProcedure.mutation(async ({ ctx }) => {
+      const { db, workspace } = await actor(ctx);
+      await db
+        .update(businessNotifications)
+        .set({ readAt: new Date() })
+        .where(eq(businessNotifications.workspaceId, workspace.id));
+      return { ok: true };
+    }),
+  }),
+
+  /* ---------------- global search ---------------- */
+  search: protectedProcedure
+    .input(z.object({ q: z.string().trim().min(1).max(120) }))
+    .query(async ({ ctx, input }) => {
+      const { db, workspace, role } = await actor(ctx);
+      const needle = `%${input.q}%`;
+      const [clientRows, projectRows, serviceRows] = await Promise.all([
+        can(role, "crm")
+          ? db
+              .select({ id: clients.id, code: clients.code, name: clients.name, company: clients.company })
+              .from(clients)
+              .where(and(eq(clients.workspaceId, workspace.id), or(like(clients.name, needle), like(clients.company, needle), like(clients.code, needle))!))
+              .limit(6)
+          : Promise.resolve([]),
+        can(role, "projects")
+          ? db
+              .select({ id: projects.id, code: projects.code, name: projects.name, status: projects.status })
+              .from(projects)
+              .where(and(eq(projects.workspaceId, workspace.id), or(like(projects.name, needle), like(projects.code, needle))!))
+              .limit(6)
+          : Promise.resolve([]),
+        db
+          .select({ id: services.id, name: services.name, category: services.category })
+          .from(services)
+          .where(and(eq(services.workspaceId, workspace.id), or(like(services.name, needle), like(services.category, needle))!))
+          .limit(6),
+      ]);
+      const [txRows, docRows] = can(role, "finance")
+        ? await Promise.all([
+            db
+              .select({ id: transactions.id, description: transactions.description, amountMinor: transactions.amountMinor, occurredOn: transactions.occurredOn, kind: transactions.kind })
+              .from(transactions)
+              .where(and(eq(transactions.workspaceId, workspace.id), or(like(transactions.description, needle), like(transactions.reference, needle))!))
+              .limit(6),
+            db
+              .select({ id: documents.id, number: documents.number, totalMinor: documents.totalMinor, type: documents.type, status: documents.status })
+              .from(documents)
+              .where(and(eq(documents.workspaceId, workspace.id), or(like(documents.number, needle), like(documents.notes, needle))!))
+              .limit(6),
+          ])
+        : [[], []];
+      return { clients: clientRows, projects: projectRows, services: serviceRows, transactions: txRows, documents: docRows };
+    }),
+});
+
+/* ------------------------------------------------------------------ */
+/* Helpers used by the router                                          */
+/* ------------------------------------------------------------------ */
+
+async function assertLinks(db: Db, workspaceId: number, links: { clientId?: number | null; projectId?: number | null }) {
+  if (links.clientId) {
+    const [client] = await db
+      .select({ id: clients.id })
+      .from(clients)
+      .where(and(eq(clients.id, links.clientId), eq(clients.workspaceId, workspaceId)))
+      .limit(1);
+    if (!client) throw new TRPCError({ code: "BAD_REQUEST", message: "Client not found in this workspace" });
+  }
+  if (links.projectId) {
+    const [project] = await db
+      .select({ id: projects.id })
+      .from(projects)
+      .where(and(eq(projects.id, links.projectId), eq(projects.workspaceId, workspaceId)))
+      .limit(1);
+    if (!project) throw new TRPCError({ code: "BAD_REQUEST", message: "Project not found in this workspace" });
+  }
+}
+
+async function writeClientAudit(db: Db, workspaceId: number, userId: number, clientId: number, before: unknown, patch: Record<string, unknown>) {
+  await audit(db, workspaceId, userId, "client.update", "client", clientId, { before, after: patch });
+  await logActivity(db, workspaceId, userId, "client.updated", "Client details updated", { entityType: "client", entityId: clientId });
+}
+
+export async function syncInvoiceStatus(db: Db, documentId: number) {
+  const [doc] = await db.select().from(documents).where(eq(documents.id, documentId)).limit(1);
+  if (!doc || doc.type !== "invoice") return;
+  const rows = await db.select().from(transactions).where(eq(transactions.invoiceId, documentId));
+  const paid = receivedIncome(rows).reduce((total, tx) => total + tx.amountMinor, 0);
+  const next = paid >= doc.totalMinor && doc.totalMinor > 0 ? "paid" : paid > 0 ? "partial" : doc.status === "paid" || doc.status === "partial" ? "sent" : doc.status;
+  if (next !== doc.status) await db.update(documents).set({ status: next }).where(eq(documents.id, documentId));
+}
+
+export { EXPENSE_CATEGORIES };
