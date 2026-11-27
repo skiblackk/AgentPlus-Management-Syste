@@ -216,8 +216,8 @@ export default function AppShell({ children }: { children: ReactNode }) {
       {menuOpen && <div className="bx-sidebar-backdrop" onClick={() => setMenuOpen(false)} />}
       <aside className={cls("bx-sidebar", menuOpen && "open")}>
         <div className="bx-brand">
-          <div className={workspace.logoUrl ? "bx-logo has-image" : "bx-logo"}>
-            {workspace.logoUrl ? <img src={workspace.logoUrl} alt={`${workspace.name} logo`} /> : (workspace.name || "A")[0].toUpperCase()}
+          <div className="bx-logo has-image">
+            <img src={workspace.logoUrl || "/agentplus-logo.jpeg"} alt={`${workspace.name || "AgentPlus"} logo`} />
           </div>
           <div className="bx-brand-copy">
             <b>AgentPlus</b>

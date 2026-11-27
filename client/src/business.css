@@ -854,3 +854,7 @@
   .bx-app, .bx-main, .bx-content { display: block !important; padding: 0 !important; background: #fff !important; }
   .bx-card, .bx-stat { box-shadow: none !important; border-color: #ddd !important; break-inside: avoid; }
 }
+
+/* Always show the official AgentPlus mark until a workspace uploads its own logo. */
+.bx-logo.has-image { background:#111; padding:0; border:1px solid #d9873b; box-shadow:0 4px 16px #e9822730; }
+.bx-logo.has-image img { object-fit:cover; border-radius:inherit; }

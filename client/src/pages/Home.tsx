@@ -76,7 +76,7 @@ export default function Home() {
   if (auth.loading) {
     return (
       <div className="loading-screen">
-        <div className="brand-mark"><span>A</span><i>+</i></div>
+        <img className="brand-mark brand-logo-image" src="/agentplus-logo.jpeg" alt="AgentPlus" />
         <Loader2 className="spin" size={17} /> Loading AgentPlus
       </div>
     );
@@ -90,7 +90,7 @@ export default function Home() {
     <main className="signin-shell">
       <div className="signin-card">
         <div className="brand-lockup">
-          <div className="brand-mark"><span>A</span><i>+</i></div>
+          <img className="brand-mark brand-logo-image" src="/agentplus-logo.jpeg" alt="AgentPlus" />
           <div><b>agentplus</b><small>BUSINESS OS</small></div>
         </div>
         <div className="signin-rule" />
@@ -194,6 +194,7 @@ export default function Home() {
         <div className="signin-foot"><ShieldCheck size={13} /> Email and password accounts <span>·</span> Shared AgentPlus workspace</div>
       </div>
       <div className="signin-side">
+        <div className="signin-brand-art"><img src="/agentplus-logo.jpeg" alt="AgentPlus — AI agents, automation, growth" /></div>
         <div className="side-grid">
           <div className="side-grid-head">INSIDE AGENTPLUS <span>AGENTPLUS / 01</span></div>
           {["Executive dashboard with live financials", "CRM, projects, invoices and service pricing", "Reports, audit trails and role-based access"].map((feature, index) => (
