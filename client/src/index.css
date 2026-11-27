@@ -227,7 +227,12 @@ button:disabled { opacity: .55; cursor: not-allowed; }
 .signin-button:hover, .ai-button:hover { background: #b84d30; }
 .signin-button.dev { margin-top: 10px; background: #fff; border: 1px solid #ddd8d0; color: #3c3a37; box-shadow: none; }
 .signin-button.dev:hover { background: #f7f3ee; }
+.signin-tabs { display: flex; gap: 4px; background: #f4f0ea; border-radius: 6px; padding: 3px; margin: 0 0 14px; }
+.signin-tab { flex: 1; height: 32px; border: 0; border-radius: 4px; background: transparent; color: #7a7773; font-size: 11px; font-weight: 600; letter-spacing: 0.01em; cursor: pointer; }
+.signin-tab:hover { color: #3c3a37; }
+.signin-tab[data-active="true"] { background: #fff; color: #2a2825; box-shadow: 0 1px 2px #00000012; }
 .signin-form { display: flex; flex-direction: column; gap: 10px; margin-bottom: 4px; }
+.signin-hint { margin: 10px 0 0; color: #8b8984; font-size: 10.5px; line-height: 1.55; }
 .signin-field { display: flex; flex-direction: column; gap: 5px; }
 .signin-field span { color: #8b8984; font-size: 10px; letter-spacing: 0.08em; text-transform: uppercase; }
 .signin-field input { height: 40px; border: 1px solid #ddd8d0; border-radius: 5px; padding: 0 12px; font-size: 13px; background: #fff; color: #2a2825; }

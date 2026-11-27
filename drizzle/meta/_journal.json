@@ -36,6 +36,13 @@
       "when": 1795615085637,
       "tag": "0004_open_magneto",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "5",
+      "when": 1795805702468,
+      "tag": "0005_complete_human_fly",
+      "breakpoints": true
     }
   ]
 }
