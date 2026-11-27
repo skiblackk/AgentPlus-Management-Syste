@@ -2,6 +2,11 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "buildCommand": "pnpm run build:vercel",
   "outputDirectory": "public",
+  "functions": {
+    "api/[...all].ts": {
+      "includeFiles": "dist/vercel-api.mjs"
+    }
+  },
   "rewrites": [
     { "source": "/api/:path*", "destination": "/api/[...all]" },
     { "source": "/((?!api/).*)", "destination": "/index.html" }

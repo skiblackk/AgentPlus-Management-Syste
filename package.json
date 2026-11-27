@@ -14,7 +14,7 @@
     "db:migrate": "drizzle-kit migrate",
     "dev:static": "vite --host 0.0.0.0 --port ${PORT:-3000} --strictPort",
     "build:static": "vite build",
-    "build:vercel": "vite build --outDir ../public --emptyOutDir"
+    "build:vercel": "vite build --outDir ../public --emptyOutDir && node scripts/build-vercel-api.mjs"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1164.0",
