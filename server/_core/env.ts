@@ -1,7 +1,9 @@
-// Platform values are read at use time. See the Webdev service/authentication skills.
+// Values are read at use time so a deployment can supply them at runtime.
 export const ENV = {
   get appId() { return process.env.MANUS_PROJECT_ID ?? ""; },
-  get cookieSecret() { return process.env.MANUS_JWT_SECRET ?? ""; },
+  // The app's own session-signing secret. MANUS_JWT_SECRET is still honoured so
+  // an existing deployment keeps working after this rename.
+  get cookieSecret() { return process.env.SESSION_SECRET || process.env.MANUS_JWT_SECRET || ""; },
   get databaseUrl() { return process.env.DATABASE_URL ?? ""; },
   get oAuthServerUrl() { return process.env.MANUS_OAUTH_API_URL ?? ""; },
   // Preserve the legacy hint when supplied; otherwise roles remain application data.

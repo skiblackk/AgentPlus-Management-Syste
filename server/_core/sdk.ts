@@ -29,13 +29,11 @@ const GET_USER_INFO_PATH = `/webdev.v1.WebDevAuthPublicService/GetUserInfo`;
 const GET_USER_INFO_WITH_JWT_PATH = `/webdev.v1.WebDevAuthPublicService/GetUserInfoWithJwt`;
 
 class OAuthService {
+  // Warn once, and only when an OAuth base URL was configured but is unusable:
+  // an app that runs entirely on its own sign-in has nothing to report here.
   constructor(private client: ReturnType<typeof axios.create>) {
+    if (!ENV.oAuthServerUrl) return;
     console.log("[OAuth] Initialized with baseURL:", ENV.oAuthServerUrl);
-    if (!ENV.oAuthServerUrl) {
-      console.error(
-        "[OAuth] ERROR: MANUS_OAUTH_API_URL is not configured! Set MANUS_OAUTH_API_URL environment variable."
-      );
-    }
   }
 
   private decodeState(state: string): string {
@@ -155,7 +153,7 @@ class SDKServer {
 
   private getSessionSecret() {
     const secret = ENV.cookieSecret;
-    if (!secret) throw new Error("MANUS_JWT_SECRET is unavailable");
+    if (!secret) throw new Error("SESSION_SECRET is unavailable");
     return new TextEncoder().encode(secret);
   }
 
@@ -212,18 +210,18 @@ class SDKServer {
       });
       const { openId, appId, name } = payload as Record<string, unknown>;
 
-      if (
-        !isNonEmptyString(openId) ||
-        (!isNonEmptyString(appId) || appId !== ENV.appId) ||
-        typeof name !== "string"
-      ) {
+      // `appId` is empty for a deployment that never configured a platform
+      // project, so only a mismatch against the configured value is rejected.
+      const sessionOpenId = isNonEmptyString(openId) ? openId : "";
+      const sessionAppId = typeof appId === "string" ? appId : "";
+      if (!sessionOpenId || sessionAppId !== ENV.appId || typeof name !== "string") {
         console.warn("[Auth] Session payload missing required fields");
         return null;
       }
 
       return {
-        openId,
-        appId,
+        openId: sessionOpenId,
+        appId: sessionAppId,
         name,
       };
     } catch (error) {
@@ -295,8 +293,12 @@ class SDKServer {
     const signedInAt = new Date();
     let user = await db.getUserByOpenId(sessionUserId);
 
-    // If user not in DB, sync from OAuth server automatically
+    // If user not in DB, sync from OAuth server automatically. Without a
+    // configured platform API there is nothing to sync from, so fail plainly.
     if (!user) {
+      if (!ENV.oAuthServerUrl && !ENV.forgeApiUrl) {
+        throw ForbiddenError("User not found");
+      }
       try {
         const userInfo = await this.getUserInfoWithJwt(sessionToken ?? "");
         await db.upsertUser({

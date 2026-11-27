@@ -8,10 +8,10 @@ import { getSessionCookieOptions } from "./cookies";
 import { sdk } from "./sdk";
 
 /**
- * Email + password sign-in for a deployment that does not have the Manus OAuth
- * portal (for example Vercel). It is enabled only when `OWNER_EMAIL` and one of
- * `OWNER_PASSWORD_HASH` / `OWNER_PASSWORD` are configured, and it can only ever
- * sign in the single owner account.
+ * The application's own email + password sign-in, and its only sign-in path. It
+ * is enabled when `OWNER_EMAIL` and one of `OWNER_PASSWORD_HASH` /
+ * `OWNER_PASSWORD` are configured, and it can only ever sign in the single owner
+ * account.
  */
 
 const MAX_ATTEMPTS = 10;
@@ -80,7 +80,7 @@ function verifyPassword(input: string, env: NodeJS.ProcessEnv): boolean {
 export function registerPasswordAuthRoutes(app: Express) {
   app.post("/api/auth/login", async (req, res) => {
     if (!passwordAuthEnabled()) {
-      res.status(404).json({ error: "Not found" });
+      res.status(503).json({ error: "Sign-in is not configured on this deployment" });
       return;
     }
 

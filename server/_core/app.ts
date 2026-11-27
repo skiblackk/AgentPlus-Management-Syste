@@ -1,7 +1,6 @@
 import express from "express";
 import { createExpressMiddleware } from "@trpc/server/adapters/express";
 import { registerDevAuthRoutes } from "./devAuth";
-import { registerOAuthRoutes } from "./oauth";
 import { registerPasswordAuthRoutes } from "./passwordAuth";
 import { publicPlatformScript } from "./publicConfig";
 import { appRouter } from "../routers";
@@ -27,7 +26,6 @@ export function createApp() {
   registerScheduledRoutes(app);
   registerDevAuthRoutes(app);
   registerPasswordAuthRoutes(app);
-  registerOAuthRoutes(app);
   // tRPC API
   app.use(
     "/api/trpc",

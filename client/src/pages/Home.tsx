@@ -3,7 +3,7 @@ import { ArrowUpRight, Loader2, ShieldCheck } from "lucide-react";
 import { toast } from "sonner";
 import { Redirect } from "wouter";
 import { useAuth } from "@/_core/hooks/useAuth";
-import { devLogin, startLogin } from "@/const";
+import { devLogin } from "@/const";
 
 export default function Home() {
   const auth = useAuth();
@@ -12,11 +12,8 @@ export default function Home() {
   const [password, setPassword] = useState("");
   const [passwordBusy, setPasswordBusy] = useState(false);
   const [passwordError, setPasswordError] = useState("");
-  const platform = window.__MANUS_CONFIG__;
-  const devAuth = Boolean(platform?.devAuth);
-  // Set only on a deployment that has OWNER_EMAIL + a password configured.
-  const passwordAuth = Boolean(platform?.passwordAuth);
-  const manusAuth = Boolean(platform?.oauthPortalUrl && platform?.projectId);
+  // Set only on a local server started with LOCAL_DEV_AUTH=1.
+  const devAuth = Boolean(window.__APP_CONFIG__?.devAuth);
 
   const handlePasswordLogin = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -71,47 +68,42 @@ export default function Home() {
         <span className="eyebrow">INTERNAL OPERATIONS</span>
         <h1>Run the business.<br /><em>From one place.</em></h1>
         <p>Clients, projects, payments, invoices and reports — the operating system for AgentPlus.</p>
-        {passwordAuth && (
-          <form className="signin-form" onSubmit={handlePasswordLogin}>
-            <label className="signin-field">
-              <span>Email</span>
-              <input
-                type="email"
-                autoComplete="username"
-                value={email}
-                onChange={event => setEmail(event.target.value)}
-                required
-                autoFocus
-              />
-            </label>
-            <label className="signin-field">
-              <span>Password</span>
-              <input
-                type="password"
-                autoComplete="current-password"
-                value={password}
-                onChange={event => setPassword(event.target.value)}
-                required
-              />
-            </label>
-            {passwordError && <p className="signin-error" role="alert">{passwordError}</p>}
-            <button className="signin-button" type="submit" disabled={passwordBusy}>
-              {passwordBusy ? <><Loader2 className="spin" size={14} /> Signing in…</> : <>Sign in <ArrowUpRight size={16} /></>}
-            </button>
-          </form>
-        )}
-        {!passwordAuth && manusAuth && (
-          <button className="signin-button" onClick={() => startLogin()}>Sign in with Manus <ArrowUpRight size={16} /></button>
-        )}
+        <form className="signin-form" onSubmit={handlePasswordLogin}>
+          <label className="signin-field">
+            <span>Email</span>
+            <input
+              type="email"
+              autoComplete="username"
+              value={email}
+              onChange={event => setEmail(event.target.value)}
+              required
+              autoFocus
+            />
+          </label>
+          <label className="signin-field">
+            <span>Password</span>
+            <input
+              type="password"
+              autoComplete="current-password"
+              value={password}
+              onChange={event => setPassword(event.target.value)}
+              required
+            />
+          </label>
+          {passwordError && <p className="signin-error" role="alert">{passwordError}</p>}
+          <button className="signin-button" type="submit" disabled={passwordBusy}>
+            {passwordBusy ? <><Loader2 className="spin" size={14} /> Signing in…</> : <>Sign in <ArrowUpRight size={16} /></>}
+          </button>
+        </form>
         {devAuth && (
           <>
             <button className="signin-button dev" disabled={devSigningIn} onClick={() => void handleDevLogin()}>
               {devSigningIn ? <><Loader2 className="spin" size={14} /> Signing in…</> : "Continue in local dev mode"}
             </button>
-            <p className="signin-dev-note">Local development · no Manus account required</p>
+            <p className="signin-dev-note">Local development only · never enabled in production</p>
           </>
         )}
-        <div className="signin-foot"><ShieldCheck size={13} /> {passwordAuth ? "Owner sign-in" : "Secure sign-in via Manus"} <span>·</span> Shared AgentPlus workspace</div>
+        <div className="signin-foot"><ShieldCheck size={13} /> Owner sign-in <span>·</span> Shared AgentPlus workspace</div>
       </div>
       <div className="signin-side">
         <div className="side-grid">
