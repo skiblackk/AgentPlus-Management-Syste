@@ -19,6 +19,7 @@ import {
   Receipt,
   Search,
   Settings2,
+  SquareKanban,
   ShieldCheck,
   Sparkles,
   Sun,
@@ -39,6 +40,7 @@ const NAV: { label: string; items: { href: string; label: string; icon: ReactNod
     label: "Workspace",
     items: [
       { href: "/dashboard", label: "Overview", icon: <LayoutDashboard size={16} /> },
+      { href: "/work", label: "Work log", icon: <SquareKanban size={16} /> },
       { href: "/assistant", label: "AI assistant", icon: <Sparkles size={16} /> },
     ],
   },
@@ -64,6 +66,7 @@ const NAV: { label: string; items: { href: string; label: string; icon: ReactNod
 ];
 
 const QUICK_ACTIONS = [
+  { label: "Open work log", href: "/work", icon: <SquareKanban size={15} /> },
   { label: "New client", href: "/clients?new=1", icon: <Users size={15} /> },
   { label: "New project", href: "/projects?new=1", icon: <FolderKanban size={15} /> },
   { label: "Record income", href: "/finance?new=income", icon: <Landmark size={15} /> },

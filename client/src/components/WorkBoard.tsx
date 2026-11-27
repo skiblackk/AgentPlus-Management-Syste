@@ -85,14 +85,14 @@ export default function WorkBoard({ data, inbox = [], unreadCount = 0, hasOwnerI
     let patch: Record<string, unknown> = { [key]: value };
     if (key === "ownerPersonId") patch = { [key]: value ? Number(value) : null };
     if ((key === "startDate" || key === "dueDate") && !value) patch = { [key]: null };
-    updateItem.mutate({ itemId: item.id, patch } as any);
+    updateItem.mutate({ itemId: item.id, patch } as any, { onSuccess: () => { if (key === "status" && value === "Done") toast.success("Shipped — nice work", { description: "The team’s delivery board is up to date." }); } });
   };
   const moveItem = (item: WorkItem, status?: WorkStatus, dueDate?: string, startDate?: string) => {
     const patch: Record<string, unknown> = {};
     if (status) patch.status = status;
     if (dueDate !== undefined) patch.dueDate = dueDate;
     if (startDate !== undefined) patch.startDate = startDate;
-    updateItem.mutate({ itemId: item.id, patch } as any);
+    updateItem.mutate({ itemId: item.id, patch } as any, { onSuccess: () => { if (status === "Done") toast.success("Shipped — nice work", { description: "The team’s delivery board is up to date." }); } });
   };
   const addItem = (groupId: number) => createItem.mutate({ boardId, groupId, title: "New task" });
   const groupItems = (group: WorkGroup) => filteredItems.filter(item => item.groupId === group.id).sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0));

@@ -19,6 +19,7 @@ import Reports from "./business/pages/Reports";
 import Services from "./business/pages/Services";
 import Team from "./business/pages/Team";
 import Integrations from "./business/pages/Integrations";
+import WorkLog from "./business/pages/WorkLog";
 import "./business.css";
 
 function Shell({ children }: { children: React.ReactNode }) {
@@ -30,6 +31,7 @@ function Router() {
     <Switch>
       <Route path="/" component={Home} />
       <Route path="/dashboard"><Shell><Dashboard /></Shell></Route>
+      <Route path="/work"><Shell><WorkLog /></Shell></Route>
       <Route path="/clients"><Shell><Clients /></Shell></Route>
       <Route path="/clients/:id"><Shell><ClientDetail /></Shell></Route>
       <Route path="/projects"><Shell><Projects /></Shell></Route>

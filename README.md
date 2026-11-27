@@ -1,6 +1,6 @@
 # AgentPlus Management System
 
-Internal business workspace for AgentPlus: clients, projects, payments, invoices, service pricing and reports in one place.
+Internal business workspace for AgentPlus: clients, projects, payments, invoices, service pricing, reports, a shared multi-view work log, and integrations in one place.
 
 React + Vite client, Express + tRPC API, Drizzle ORM on MySQL.
 
@@ -12,6 +12,7 @@ pnpm dev            # http://127.0.0.1:3000
 ```
 
 - `pnpm check` / `pnpm test`: types and application tests.
+- `/work`: shared delivery workbench with Table, Kanban, Calendar and Timeline views, owner inbox, completion alerts, overdue digests and AI board creation.
 - `pnpm db:migrate`: apply checked-in migrations. `pnpm db:push`: generate and apply new schema changes.
 - `pnpm build` / `pnpm start`: build and serve `dist/index.js` with `dist/public/`.
 
