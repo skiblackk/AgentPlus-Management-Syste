@@ -130,3 +130,6 @@ Claude-BugHunter/
 # Local security audit artifacts for an unrelated target site
 BKM-SECURITY-REPORT.md
 BKM-SECURITY-REPORT.pdf
+
+.vercel
+.env*
