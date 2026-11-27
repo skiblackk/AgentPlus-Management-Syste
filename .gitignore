@@ -42,6 +42,9 @@ lerna-debug.log*
 # Local dev tooling (portable MariaDB + data directory)
 .local/
 
+# Vercel build output (the built client Vercel serves from its CDN)
+/public/
+
 # Runtime data
 pids
 *.pid

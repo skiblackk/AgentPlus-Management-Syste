@@ -227,6 +227,12 @@ button:disabled { opacity: .55; cursor: not-allowed; }
 .signin-button:hover, .ai-button:hover { background: #b84d30; }
 .signin-button.dev { margin-top: 10px; background: #fff; border: 1px solid #ddd8d0; color: #3c3a37; box-shadow: none; }
 .signin-button.dev:hover { background: #f7f3ee; }
+.signin-form { display: flex; flex-direction: column; gap: 10px; margin-bottom: 4px; }
+.signin-field { display: flex; flex-direction: column; gap: 5px; }
+.signin-field span { color: #8b8984; font-size: 10px; letter-spacing: 0.08em; text-transform: uppercase; }
+.signin-field input { height: 40px; border: 1px solid #ddd8d0; border-radius: 5px; padding: 0 12px; font-size: 13px; background: #fff; color: #2a2825; }
+.signin-field input:focus { outline: none; border-color: var(--brand); box-shadow: 0 0 0 3px #a2482e1f; }
+.signin-error { margin: 0; color: #a2482e; font-size: 11px; }
 .signin-dev-note { margin: 9px 0 0; color: #8b8984; font-size: 10px; }
 .signin-foot { margin-top: 26px; display: flex; align-items: center; gap: 7px; color: #8b8984; font-size: 10px; }
 .signin-foot svg { color: #648c70; }
