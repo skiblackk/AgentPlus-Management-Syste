@@ -50,6 +50,13 @@
       "when": 1795819300000,
       "tag": "0006_google_workspace_connections",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "5",
+      "when": 1795856787733,
+      "tag": "0007_attendance_leave",
+      "breakpoints": true
     }
   ]
 }

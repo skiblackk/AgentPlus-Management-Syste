@@ -448,3 +448,44 @@ export type Project = typeof projects.$inferSelect;
 export type Service = typeof services.$inferSelect;
 export type Transaction = typeof transactions.$inferSelect;
 export type DocumentRecord = typeof documents.$inferSelect;
+
+export const LEAVE_TYPES = ["annual", "sick", "personal", "unpaid"] as const;
+export const LEAVE_STATUSES = ["pending", "approved", "declined", "cancelled"] as const;
+
+export const attendanceRecords = mysqlTable("attendanceRecords", {
+  id: int("id").autoincrement().primaryKey(),
+  workspaceId: int("workspaceId").notNull(),
+  userId: int("userId").notNull(),
+  businessDate: varchar("businessDate", { length: 10 }).notNull(),
+  checkInAt: timestamp("checkInAt").notNull().defaultNow(),
+  checkOutAt: timestamp("checkOutAt"),
+  note: text("note"),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+}, table => ({
+  dailyUnique: uniqueIndex("attendance_workspace_user_date_uq").on(table.workspaceId, table.userId, table.businessDate),
+  workspaceDateIndex: index("attendance_workspace_date_idx").on(table.workspaceId, table.businessDate),
+  userDateIndex: index("attendance_user_date_idx").on(table.userId, table.businessDate),
+}));
+
+export const leaveRequests = mysqlTable("leaveRequests", {
+  id: int("id").autoincrement().primaryKey(),
+  workspaceId: int("workspaceId").notNull(),
+  userId: int("userId").notNull(),
+  type: mysqlEnum("type", LEAVE_TYPES).notNull().default("annual"),
+  startDate: varchar("startDate", { length: 10 }).notNull(),
+  endDate: varchar("endDate", { length: 10 }).notNull(),
+  reason: text("reason").notNull(),
+  status: mysqlEnum("status", LEAVE_STATUSES).notNull().default("pending"),
+  decisionBy: int("decisionBy"),
+  decisionAt: timestamp("decisionAt"),
+  decisionNote: text("decisionNote"),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+}, table => ({
+  workspaceStatusIndex: index("leave_workspace_status_idx").on(table.workspaceId, table.status, table.createdAt),
+  userIndex: index("leave_user_idx").on(table.userId, table.createdAt),
+}));
+
+export type AttendanceRecord = typeof attendanceRecords.$inferSelect;
+export type LeaveRequest = typeof leaveRequests.$inferSelect;

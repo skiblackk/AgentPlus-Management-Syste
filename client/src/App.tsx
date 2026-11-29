@@ -13,6 +13,7 @@ import Clients from "./business/pages/Clients";
 import Dashboard from "./business/pages/Dashboard";
 import Documents from "./business/pages/Documents";
 import Finance from "./business/pages/Finance";
+import People from "./business/pages/People";
 import ProjectDetail from "./business/pages/ProjectDetail";
 import Projects from "./business/pages/Projects";
 import Reports from "./business/pages/Reports";
@@ -32,6 +33,7 @@ function Router() {
       <Route path="/" component={Home} />
       <Route path="/dashboard"><Shell><Dashboard /></Shell></Route>
       <Route path="/work"><Shell><WorkLog /></Shell></Route>
+      <Route path="/people"><Shell><People /></Shell></Route>
       <Route path="/clients"><Shell><Clients /></Shell></Route>
       <Route path="/clients/:id"><Shell><ClientDetail /></Shell></Route>
       <Route path="/projects"><Shell><Projects /></Shell></Route>

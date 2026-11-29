@@ -41,6 +41,7 @@ const NAV: { label: string; items: { href: string; label: string; icon: ReactNod
     items: [
       { href: "/dashboard", label: "Overview", icon: <LayoutDashboard size={16} /> },
       { href: "/work", label: "Work log", icon: <SquareKanban size={16} /> },
+      { href: "/people", label: "People", icon: <UsersRound size={16} /> },
       { href: "/assistant", label: "AI assistant", icon: <Sparkles size={16} /> },
     ],
   },

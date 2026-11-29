@@ -366,7 +366,7 @@ export async function logActivity(
   });
 }
 
-async function notify(
+export async function notify(
   db: Db,
   workspaceId: number,
   kind: string,
@@ -377,7 +377,7 @@ async function notify(
   await db.insert(businessNotifications).values({ workspaceId, kind, title: title.slice(0, 200), body: body.slice(0, 500), link });
 }
 
-async function audit(
+export async function audit(
   db: Db,
   workspaceId: number,
   actorUserId: number,
