@@ -12,7 +12,17 @@ import {
 import { getDb } from "./db";
 import { protectedProcedure, router } from "./_core/trpc";
 import { actor, audit, logActivity, notify } from "./business";
+import { has } from "./access";
 import type { TrpcContext } from "./_core/context";
+
+/** Attendance and leave are the People module; an owner or admin can switch it off per member. */
+async function peopleActor(ctx: TrpcContext) {
+  const membership = await actor(ctx);
+  if (!has(membership.access, "people")) {
+    throw new TRPCError({ code: "FORBIDDEN", message: "You do not have access to the People module." });
+  }
+  return membership;
+}
 
 const NAIROBI_TZ = "Africa/Nairobi";
 const intId = z.number().int().positive();
@@ -52,7 +62,7 @@ export function leaveWindowError(startDate: string, endDate: string): string | n
 export const peopleRouter = router({
   attendance: router({
     today: protectedProcedure.query(async ({ ctx }) => {
-      const { db, workspace, userId } = await actor(ctx);
+      const { db, workspace, userId } = await peopleActor(ctx);
       const date = nairobiDate();
       const [record] = await db
         .select()
@@ -70,7 +80,7 @@ export const peopleRouter = router({
     checkIn: protectedProcedure
       .input(z.object({ note: z.string().trim().max(500).optional() }))
       .mutation(async ({ ctx, input }) => {
-        const { db, workspace, userId } = await actor(ctx);
+        const { db, workspace, userId } = await peopleActor(ctx);
         const date = nairobiDate();
         const [existing] = await db
           .select()
@@ -96,7 +106,7 @@ export const peopleRouter = router({
       }),
 
     checkOut: protectedProcedure.mutation(async ({ ctx }) => {
-      const { db, workspace, userId } = await actor(ctx);
+      const { db, workspace, userId } = await peopleActor(ctx);
       const date = nairobiDate();
       const [record] = await db
         .select()
@@ -123,7 +133,7 @@ export const peopleRouter = router({
     recent: protectedProcedure
       .input(z.object({ limit: z.number().int().min(1).max(90).default(14) }))
       .query(async ({ ctx, input }) => {
-        const { db, workspace, userId } = await actor(ctx);
+        const { db, workspace, userId } = await peopleActor(ctx);
         return db
           .select()
           .from(attendanceRecords)
@@ -135,7 +145,7 @@ export const peopleRouter = router({
     team: protectedProcedure
       .input(z.object({ date: z.string().optional() }))
       .query(async ({ ctx, input }) => {
-        const { db, workspace, role } = await actor(ctx);
+        const { db, workspace, role } = await peopleActor(ctx);
         if (!isManager(role)) {
           throw new TRPCError({ code: "FORBIDDEN", message: "Only managers can view team attendance." });
         }
@@ -171,7 +181,7 @@ export const peopleRouter = router({
         })
       )
       .mutation(async ({ ctx, input }) => {
-        const { db, workspace, userId } = await actor(ctx);
+        const { db, workspace, userId } = await peopleActor(ctx);
         const windowError = leaveWindowError(input.startDate, input.endDate);
         if (windowError) {
           throw new TRPCError({ code: "BAD_REQUEST", message: windowError });
@@ -199,7 +209,7 @@ export const peopleRouter = router({
       }),
 
     mine: protectedProcedure.query(async ({ ctx }) => {
-      const { db, workspace, userId } = await actor(ctx);
+      const { db, workspace, userId } = await peopleActor(ctx);
       return db
         .select()
         .from(leaveRequests)
@@ -210,7 +220,7 @@ export const peopleRouter = router({
     queue: protectedProcedure
       .input(z.object({ status: z.enum(LEAVE_STATUSES).optional() }))
       .query(async ({ ctx, input }) => {
-        const { db, workspace, role } = await actor(ctx);
+        const { db, workspace, role } = await peopleActor(ctx);
         if (!isManager(role)) {
           throw new TRPCError({ code: "FORBIDDEN", message: "Only managers can review leave requests." });
         }
@@ -244,7 +254,7 @@ export const peopleRouter = router({
         })
       )
       .mutation(async ({ ctx, input }) => {
-        const { db, workspace, userId, role } = await actor(ctx);
+        const { db, workspace, userId, role } = await peopleActor(ctx);
         if (!isManager(role)) {
           throw new TRPCError({ code: "FORBIDDEN", message: "Only managers can decide leave requests." });
         }
@@ -283,7 +293,7 @@ export const peopleRouter = router({
     cancel: protectedProcedure
       .input(z.object({ id: intId }))
       .mutation(async ({ ctx, input }) => {
-        const { db, workspace, userId } = await actor(ctx);
+        const { db, workspace, userId } = await peopleActor(ctx);
         const [request] = await db
           .select()
           .from(leaveRequests)

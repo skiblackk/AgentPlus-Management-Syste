@@ -21,6 +21,14 @@ import { COOKIE_NAME } from "../shared/const";
 import { createHeartbeatJob, updateHeartbeatJob } from "./_core/heartbeat";
 import { invokeLLM } from "./_core/llm";
 import type { TrpcContext } from "./_core/context";
+import { effectiveAccess, has } from "./access";
+
+/** The work log is a module like any other: role defaults, adjustable per member. */
+function requireWork(role: string, access: Record<string, unknown> | null) {
+  if (!has(effectiveAccess(role, access), "work")) {
+    throw new TRPCError({ code: "FORBIDDEN", message: "You do not have access to the work log." });
+  }
+}
 
 export const STATUSES = ["Not started", "Working on it", "Stuck", "In review", "Done"] as const;
 export const PRIORITIES = ["Critical", "High", "Medium", "Low"] as const;
@@ -85,9 +93,10 @@ async function requireWorkspace(ctx: TrpcContext, workspaceId?: number) {
   const targetId = workspaceId ?? shared.id;
   const [workspace] = await db.select().from(workspaces).where(eq(workspaces.id, targetId)).limit(1);
   if (!workspace) throw new TRPCError({ code: "NOT_FOUND", message: "Workspace not found" });
-  const [membership] = await db.select({ id: workspaceMembers.id }).from(workspaceMembers)
+  const [membership] = await db.select({ id: workspaceMembers.id, role: workspaceMembers.role, access: workspaceMembers.access }).from(workspaceMembers)
     .where(and(eq(workspaceMembers.workspaceId, targetId), eq(workspaceMembers.userId, ctx.user!.id))).limit(1);
   if (!membership) throw new TRPCError({ code: "FORBIDDEN", message: "Workspace access denied" });
+  requireWork(membership.role, membership.access);
   return { db, workspace };
 }
 
@@ -95,9 +104,10 @@ async function requireBoard(ctx: TrpcContext, boardId: number) {
   const { db } = await ensureWorkspace(ctx.user!.id);
   const [board] = await db.select().from(workBoards).where(eq(workBoards.id, boardId)).limit(1);
   if (!board) throw new TRPCError({ code: "NOT_FOUND", message: "Board not found" });
-  const [membership] = await db.select({ id: workspaceMembers.id }).from(workspaceMembers)
+  const [membership] = await db.select({ id: workspaceMembers.id, role: workspaceMembers.role, access: workspaceMembers.access }).from(workspaceMembers)
     .where(and(eq(workspaceMembers.workspaceId, board.workspaceId), eq(workspaceMembers.userId, ctx.user!.id))).limit(1);
   if (!membership) throw new TRPCError({ code: "FORBIDDEN", message: "Board access denied" });
+  requireWork(membership.role, membership.access);
   return { db, board };
 }
 
@@ -115,9 +125,10 @@ async function authorizedItem(ctx: TrpcContext, itemId: number) {
   if (!item) throw new TRPCError({ code: "NOT_FOUND", message: "Item not found" });
   const [board] = await db.select().from(workBoards).where(eq(workBoards.id, item.boardId)).limit(1);
   if (!board) throw new TRPCError({ code: "NOT_FOUND", message: "Board not found" });
-  const [member] = await db.select({ id: workspaceMembers.id }).from(workspaceMembers)
+  const [member] = await db.select({ id: workspaceMembers.id, role: workspaceMembers.role, access: workspaceMembers.access }).from(workspaceMembers)
     .where(and(eq(workspaceMembers.workspaceId, board.workspaceId), eq(workspaceMembers.userId, ctx.user!.id))).limit(1);
   if (!member) throw new TRPCError({ code: "FORBIDDEN", message: "Item access denied" });
+  requireWork(member.role, member.access);
   return { db, item, board };
 }
 

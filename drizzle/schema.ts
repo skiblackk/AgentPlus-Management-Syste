@@ -3,6 +3,7 @@ import {
   index,
   int,
   json,
+  longtext,
   mediumtext,
   mysqlEnum,
   mysqlTable,
@@ -62,6 +63,8 @@ export const workspaceMembers = mysqlTable("workspaceMembers", {
   userId: int("userId").notNull(),
   role: mysqlEnum("role", ["owner", "admin", "finance", "project_manager", "staff"]).notNull().default("staff"),
   title: varchar("title", { length: 120 }),
+  /** Per-member module overrides granted by an owner or admin; null follows the role defaults. */
+  access: json("access").$type<Record<string, boolean>>(),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
 }, table => ({
   memberUnique: uniqueIndex("workspace_members_workspace_user_uq").on(table.workspaceId, table.userId),
@@ -489,3 +492,47 @@ export const leaveRequests = mysqlTable("leaveRequests", {
 
 export type AttendanceRecord = typeof attendanceRecords.$inferSelect;
 export type LeaveRequest = typeof leaveRequests.$inferSelect;
+
+export const RESEARCH_ASSET_KINDS = ["image", "video", "link"] as const;
+
+/** Written research a team member files: text, images, uploaded video and video links. */
+export const researchPosts = mysqlTable("researchPosts", {
+  id: int("id").autoincrement().primaryKey(),
+  workspaceId: int("workspaceId").notNull(),
+  authorUserId: int("authorUserId").notNull(),
+  title: varchar("title", { length: 240 }).notNull(),
+  topic: varchar("topic", { length: 80 }).notNull().default(""),
+  body: mediumtext("body").notNull(),
+  pinned: boolean("pinned").notNull().default(false),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+}, table => ({
+  workspaceIndex: index("research_posts_workspace_idx").on(table.workspaceId),
+  workspaceUpdatedIndex: index("research_posts_workspace_updated_idx").on(table.workspaceId, table.updatedAt),
+  authorIndex: index("research_posts_author_idx").on(table.authorUserId),
+}));
+
+/**
+ * Attachments for a research entry. Images and uploaded videos keep their bytes in `data`
+ * (base64) and are served by the authenticated /api/research/assets route; links keep their
+ * provider and address in `url`.
+ */
+export const researchAssets = mysqlTable("researchAssets", {
+  id: int("id").autoincrement().primaryKey(),
+  workspaceId: int("workspaceId").notNull(),
+  postId: int("postId").notNull(),
+  kind: mysqlEnum("kind", RESEARCH_ASSET_KINDS).notNull(),
+  provider: varchar("provider", { length: 32 }).notNull().default(""),
+  url: mediumtext("url"),
+  mimeType: varchar("mimeType", { length: 120 }),
+  fileName: varchar("fileName", { length: 255 }),
+  sizeBytes: int("sizeBytes"),
+  data: longtext("data"),
+  createdAt: createdAt(),
+}, table => ({
+  postIndex: index("research_assets_post_idx").on(table.postId),
+  workspaceIndex: index("research_assets_workspace_idx").on(table.workspaceId),
+}));
+
+export type ResearchPost = typeof researchPosts.$inferSelect;
+export type ResearchAsset = typeof researchAssets.$inferSelect;

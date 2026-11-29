@@ -23,6 +23,7 @@ import { renderDocumentPdf } from "./documentsPdf";
 import { ensureWorkspace } from "./work";
 import { protectedProcedure, router } from "./_core/trpc";
 import type { TrpcContext } from "./_core/context";
+import { MODULES, effectiveAccess, has, isModuleKey, withOverride, type Access } from "./access";
 
 /* ------------------------------------------------------------------ */
 /* Roles and permissions                                               */
@@ -256,14 +257,22 @@ export async function actor(ctx: TrpcContext) {
     .limit(1);
   if (!me) throw new TRPCError({ code: "FORBIDDEN", message: "Workspace access denied" });
   await ensurePriceList(db, workspace.id);
-  return { db, workspace, userId, role: me.role as Role, title: me.title };
+  return {
+    db,
+    workspace,
+    userId,
+    role: me.role as Role,
+    title: me.title,
+    /** Role defaults plus the overrides an owner or admin granted on this member. */
+    access: effectiveAccess(me.role, me.access),
+  };
 }
 
-function requireArea(role: Role, area: Area) {
-  if (!can(role, area)) {
+function requireArea(access: Access, area: Area) {
+  if (!has(access, area)) {
     throw new TRPCError({
       code: "FORBIDDEN",
-      message: `Your role (${role.replace("_", " ")}) does not have access to ${area}.`,
+      message: `You do not have access to ${area}. Ask an owner or admin to grant it for you.`,
     });
   }
 }
@@ -482,7 +491,7 @@ const documentStatus = z.enum(["draft", "sent", "partial", "paid", "overdue", "v
 export const businessRouter = router({
   /* ---------------- identity ---------------- */
   session: protectedProcedure.query(async ({ ctx }) => {
-    const { db, workspace, role, title } = await actor(ctx);
+    const { db, workspace, role, title, access } = await actor(ctx);
     const [me] = await db.select().from(users).where(eq(users.id, ctx.user!.id)).limit(1);
     return {
       workspace: {
@@ -494,13 +503,8 @@ export const businessRouter = router({
       role,
       title,
       user: { id: ctx.user!.id, name: me?.name ?? ctx.user!.name, email: me?.email ?? ctx.user!.email },
-      permissions: {
-        finance: can(role, "finance"),
-        crm: can(role, "crm"),
-        projects: can(role, "projects"),
-        team: can(role, "team"),
-        catalog: can(role, "catalog"),
-      },
+      // Every module, so the navigation and pages gate on the same map the server enforces.
+      permissions: access,
     };
   }),
 
@@ -515,8 +519,8 @@ export const businessRouter = router({
         })
       )
       .mutation(async ({ ctx, input }) => {
-        const { db, workspace, role, userId } = await actor(ctx);
-        requireArea(role, "team");
+        const { db, workspace, role, userId, access } = await actor(ctx);
+        requireArea(access, "team");
         const patch: Record<string, unknown> = {};
         for (const key of ["name", "websiteUrl", "logoUrl"] as const) {
           if (input[key] !== undefined) patch[key] = input[key];
@@ -533,7 +537,7 @@ export const businessRouter = router({
 
   /* ---------------- dashboard ---------------- */
   dashboard: protectedProcedure.query(async ({ ctx }) => {
-    const { db, workspace, role } = await actor(ctx);
+    const { db, workspace, role, access } = await actor(ctx);
     const [txs, docs, clientRows, projectRows, serviceRows, recent] = await Promise.all([
       loadTransactions(db, workspace.id),
       loadDocuments(db, workspace.id),
@@ -543,7 +547,7 @@ export const businessRouter = router({
       db.select().from(activities).where(eq(activities.workspaceId, workspace.id)).orderBy(desc(activities.id)).limit(12),
     ]);
 
-    const showFinance = can(role, "finance");
+    const showFinance = has(access, "finance");
     const income = receivedIncome(txs);
     const expenses = recordedExpenses(txs);
     const paid = paidByDocument(txs);
@@ -641,8 +645,8 @@ export const businessRouter = router({
           .optional()
       )
       .query(async ({ ctx, input }) => {
-        const { db, workspace, role } = await actor(ctx);
-        requireArea(role, "crm");
+        const { db, workspace, role, access } = await actor(ctx);
+        requireArea(access, "crm");
         const conditions = [eq(clients.workspaceId, workspace.id)];
         if (input?.type) conditions.push(eq(clients.type, input.type));
         if (input?.q) {
@@ -680,8 +684,8 @@ export const businessRouter = router({
       }),
 
     get: protectedProcedure.input(z.object({ id: intId })).query(async ({ ctx, input }) => {
-      const { db, workspace, role } = await actor(ctx);
-      requireArea(role, "crm");
+      const { db, workspace, role, access } = await actor(ctx);
+      requireArea(access, "crm");
       const [client] = await db
         .select()
         .from(clients)
@@ -720,7 +724,7 @@ export const businessRouter = router({
             0
           ),
         },
-        canSeeFinance: can(role, "finance"),
+        canSeeFinance: has(access, "finance"),
       };
     }),
 
@@ -738,8 +742,8 @@ export const businessRouter = router({
         })
       )
       .mutation(async ({ ctx, input }) => {
-        const { db, workspace, role, userId } = await actor(ctx);
-        requireArea(role, "crm");
+        const { db, workspace, role, userId, access } = await actor(ctx);
+        requireArea(access, "crm");
         const [inserted] = await db.insert(clients).values({
           workspaceId: workspace.id,
           code: `CL-${Date.now().toString(36).toUpperCase()}`,
@@ -775,8 +779,8 @@ export const businessRouter = router({
         })
       )
       .mutation(async ({ ctx, input }) => {
-        const { db, workspace, role, userId } = await actor(ctx);
-        requireArea(role, "crm");
+        const { db, workspace, role, userId, access } = await actor(ctx);
+        requireArea(access, "crm");
         const [existing] = await db
           .select()
           .from(clients)
@@ -803,8 +807,8 @@ export const businessRouter = router({
         })
       )
       .mutation(async ({ ctx, input }) => {
-        const { db, workspace, role } = await actor(ctx);
-        requireArea(role, "crm");
+        const { db, workspace, role, access } = await actor(ctx);
+        requireArea(access, "crm");
         const [client] = await db
           .select({ id: clients.id, name: clients.name })
           .from(clients)
@@ -824,8 +828,8 @@ export const businessRouter = router({
     completeFollowUp: protectedProcedure
       .input(z.object({ noteId: intId }))
       .mutation(async ({ ctx, input }) => {
-        const { db, workspace, role } = await actor(ctx);
-        requireArea(role, "crm");
+        const { db, workspace, role, access } = await actor(ctx);
+        requireArea(access, "crm");
         const [note] = await db.select().from(clientNotes).where(eq(clientNotes.id, input.noteId)).limit(1);
         if (!note) throw new TRPCError({ code: "NOT_FOUND", message: "Note not found" });
         const [client] = await db
@@ -853,14 +857,14 @@ export const businessRouter = router({
     }),
     /** Old zero-price placeholders still sitting in the catalogue. */
     legacyPlaceholders: protectedProcedure.query(async ({ ctx }) => {
-      const { db, workspace, role } = await actor(ctx);
+      const { db, workspace, role, access } = await actor(ctx);
       const rows = await legacyPlaceholderRows(db, workspace.id);
-      return { rows, canCleanup: can(role, "team") };
+      return { rows, canCleanup: has(access, "team") };
     }),
     /** Explicit one-time tidy: removes unused placeholder rows only when an owner/admin asks. */
     cleanupPlaceholders: protectedProcedure.mutation(async ({ ctx }) => {
-      const { db, workspace, role, userId } = await actor(ctx);
-      if (!can(role, "team")) throw new TRPCError({ code: "FORBIDDEN", message: "Only owners and admins can tidy the catalogue" });
+      const { db, workspace, role, userId, access } = await actor(ctx);
+      if (!has(access, "team")) throw new TRPCError({ code: "FORBIDDEN", message: "Only owners and admins can tidy the catalogue" });
       const rows = await legacyPlaceholderRows(db, workspace.id);
       const removable = rows.filter(row => !row.inUse);
       if (removable.length > 0) {
@@ -901,8 +905,8 @@ export const businessRouter = router({
         })
       )
       .mutation(async ({ ctx, input }) => {
-        const { db, workspace, role, userId } = await actor(ctx);
-        requireArea(role, "catalog");
+        const { db, workspace, role, userId, access } = await actor(ctx);
+        requireArea(access, "catalog");
         assertEstimateRange(input.priceMinor, input.priceMaxMinor);
         const [existing] = await db
           .select({ id: services.id })
@@ -944,8 +948,8 @@ export const businessRouter = router({
         })
       )
       .mutation(async ({ ctx, input }) => {
-        const { db, workspace, role } = await actor(ctx);
-        requireArea(role, "catalog");
+        const { db, workspace, role, access } = await actor(ctx);
+        requireArea(access, "catalog");
         const [existing] = await db
           .select()
           .from(services)
@@ -988,8 +992,8 @@ export const businessRouter = router({
           .optional()
       )
       .query(async ({ ctx, input }) => {
-        const { db, workspace, role } = await actor(ctx);
-        requireArea(role, "projects");
+        const { db, workspace, role, access } = await actor(ctx);
+        requireArea(access, "projects");
         const conditions = [eq(projects.workspaceId, workspace.id)];
         if (input?.status) conditions.push(eq(projects.status, input.status));
         if (input?.clientId) conditions.push(eq(projects.clientId, input.clientId));
@@ -1023,8 +1027,8 @@ export const businessRouter = router({
       }),
 
     get: protectedProcedure.input(z.object({ id: intId })).query(async ({ ctx, input }) => {
-      const { db, workspace, role } = await actor(ctx);
-      requireArea(role, "projects");
+      const { db, workspace, role, access } = await actor(ctx);
+      requireArea(access, "projects");
       const [project] = await db
         .select()
         .from(projects)
@@ -1093,8 +1097,8 @@ export const businessRouter = router({
         })
       )
       .mutation(async ({ ctx, input }) => {
-        const { db, workspace, role, userId } = await actor(ctx);
-        requireArea(role, "projects");
+        const { db, workspace, role, userId, access } = await actor(ctx);
+        requireArea(access, "projects");
         const [client] = await db
           .select({ id: clients.id })
           .from(clients)
@@ -1145,8 +1149,8 @@ export const businessRouter = router({
         })
       )
       .mutation(async ({ ctx, input }) => {
-        const { db, workspace, role, userId } = await actor(ctx);
-        requireArea(role, "projects");
+        const { db, workspace, role, userId, access } = await actor(ctx);
+        requireArea(access, "projects");
         const [existing] = await db
           .select()
           .from(projects)
@@ -1173,8 +1177,8 @@ export const businessRouter = router({
     setPaid: protectedProcedure
       .input(z.object({ id: intId, paidMinor: nonNegativeMoney, occurredOn: dateString.optional() }))
       .mutation(async ({ ctx, input }) => {
-        const { db, workspace, role, userId } = await actor(ctx);
-        requireArea(role, "finance");
+        const { db, workspace, role, userId, access } = await actor(ctx);
+        requireArea(access, "finance");
         const [project] = await db
           .select()
           .from(projects)
@@ -1273,9 +1277,9 @@ export const businessRouter = router({
     assign: protectedProcedure
       .input(z.object({ projectId: intId, userId: intId, role: z.string().trim().max(80).default("Contributor") }))
       .mutation(async ({ ctx, input }) => {
-        const { db, workspace, role } = await actor(ctx);
-        requireArea(role, "projects");
-        if (!can(role, "team")) throw new TRPCError({ code: "FORBIDDEN", message: "Only owners and admins can assign team members" });
+        const { db, workspace, role, access } = await actor(ctx);
+        requireArea(access, "projects");
+        if (!has(access, "team")) throw new TRPCError({ code: "FORBIDDEN", message: "Only owners and admins can assign team members" });
         const [project] = await db
           .select({ id: projects.id })
           .from(projects)
@@ -1298,9 +1302,9 @@ export const businessRouter = router({
     unassign: protectedProcedure
       .input(z.object({ projectId: intId, userId: intId }))
       .mutation(async ({ ctx, input }) => {
-        const { db, workspace, role } = await actor(ctx);
-        requireArea(role, "projects");
-        if (!can(role, "team")) throw new TRPCError({ code: "FORBIDDEN", message: "Only owners and admins can change assignments" });
+        const { db, workspace, role, access } = await actor(ctx);
+        requireArea(access, "projects");
+        if (!has(access, "team")) throw new TRPCError({ code: "FORBIDDEN", message: "Only owners and admins can change assignments" });
         const [project] = await db
           .select({ id: projects.id })
           .from(projects)
@@ -1333,8 +1337,8 @@ export const businessRouter = router({
           .optional()
       )
       .query(async ({ ctx, input }) => {
-        const { db, workspace, role } = await actor(ctx);
-        requireArea(role, "finance");
+        const { db, workspace, role, access } = await actor(ctx);
+        requireArea(access, "finance");
         const conditions = [eq(transactions.workspaceId, workspace.id)];
         if (input?.kind) conditions.push(eq(transactions.kind, input.kind));
         if (input?.status) conditions.push(eq(transactions.status, input.status));
@@ -1379,8 +1383,8 @@ export const businessRouter = router({
           .optional()
       )
       .query(async ({ ctx, input }) => {
-        const { db, workspace, role } = await actor(ctx);
-        requireArea(role, "finance");
+        const { db, workspace, role, access } = await actor(ctx);
+        requireArea(access, "finance");
         const rows = await loadTransactions(db, workspace.id);
         const inRange = rows.filter(tx => (!input?.from || tx.occurredOn >= input.from) && (!input?.to || tx.occurredOn <= input.to));
         const income = receivedIncome(inRange);
@@ -1423,8 +1427,8 @@ export const businessRouter = router({
         })
       )
       .mutation(async ({ ctx, input }) => {
-        const { db, workspace, role, userId } = await actor(ctx);
-        requireArea(role, "finance");
+        const { db, workspace, role, userId, access } = await actor(ctx);
+        requireArea(access, "finance");
         if (input.kind === "expense" && !input.category) {
           throw new TRPCError({ code: "BAD_REQUEST", message: "Expense category is required" });
         }
@@ -1478,8 +1482,8 @@ export const businessRouter = router({
         })
       )
       .mutation(async ({ ctx, input }) => {
-        const { db, workspace, role, userId } = await actor(ctx);
-        requireArea(role, "finance");
+        const { db, workspace, role, userId, access } = await actor(ctx);
+        requireArea(access, "finance");
         const [existing] = await db
           .select()
           .from(transactions)
@@ -1520,8 +1524,8 @@ export const businessRouter = router({
           .optional()
       )
       .query(async ({ ctx, input }) => {
-        const { db, workspace, role } = await actor(ctx);
-        requireArea(role, "finance");
+        const { db, workspace, role, access } = await actor(ctx);
+        requireArea(access, "finance");
         const conditions = [eq(documents.workspaceId, workspace.id)];
         if (input?.type) conditions.push(eq(documents.type, input.type));
         if (input?.status) conditions.push(eq(documents.status, input.status));
@@ -1546,8 +1550,8 @@ export const businessRouter = router({
       }),
 
     get: protectedProcedure.input(z.object({ id: intId })).query(async ({ ctx, input }) => {
-      const { db, workspace, role } = await actor(ctx);
-      requireArea(role, "finance");
+      const { db, workspace, role, access } = await actor(ctx);
+      requireArea(access, "finance");
       const [doc] = await db
         .select()
         .from(documents)
@@ -1575,8 +1579,8 @@ export const businessRouter = router({
     }),
 
     pdf: protectedProcedure.input(z.object({ id: intId })).mutation(async ({ ctx, input }) => {
-      const { db, workspace, role } = await actor(ctx);
-      requireArea(role, "finance");
+      const { db, workspace, role, access } = await actor(ctx);
+      requireArea(access, "finance");
       const [doc] = await db
         .select()
         .from(documents)
@@ -1679,8 +1683,8 @@ export const businessRouter = router({
         })
       )
       .mutation(async ({ ctx, input }) => {
-        const { db, workspace, role, userId } = await actor(ctx);
-        requireArea(role, "finance");
+        const { db, workspace, role, userId, access } = await actor(ctx);
+        requireArea(access, "finance");
         const [client] = await db
           .select({ id: clients.id, name: clients.name })
           .from(clients)
@@ -1766,8 +1770,8 @@ export const businessRouter = router({
         })
       )
       .mutation(async ({ ctx, input }) => {
-        const { db, workspace, role, userId } = await actor(ctx);
-        requireArea(role, "finance");
+        const { db, workspace, role, userId, access } = await actor(ctx);
+        requireArea(access, "finance");
         const [doc] = await db
           .select()
           .from(documents)
@@ -1871,8 +1875,8 @@ export const businessRouter = router({
     setStatus: protectedProcedure
       .input(z.object({ id: intId, status: documentStatus }))
       .mutation(async ({ ctx, input }) => {
-        const { db, workspace, role, userId } = await actor(ctx);
-        requireArea(role, "finance");
+        const { db, workspace, role, userId, access } = await actor(ctx);
+        requireArea(access, "finance");
         const [doc] = await db
           .select()
           .from(documents)
@@ -1901,8 +1905,8 @@ export const businessRouter = router({
         })
       )
       .mutation(async ({ ctx, input }) => {
-        const { db, workspace, role, userId } = await actor(ctx);
-        requireArea(role, "finance");
+        const { db, workspace, role, userId, access } = await actor(ctx);
+        requireArea(access, "finance");
         const [doc] = await db
           .select()
           .from(documents)
@@ -1941,8 +1945,8 @@ export const businessRouter = router({
   reports: protectedProcedure
     .input(z.object({ from: dateString, to: dateString }))
     .query(async ({ ctx, input }) => {
-      const { db, workspace, role } = await actor(ctx);
-      requireArea(role, "finance");
+      const { db, workspace, role, access } = await actor(ctx);
+      requireArea(access, "finance");
       if (input.from > input.to) throw new TRPCError({ code: "BAD_REQUEST", message: "Start date must be before the end date" });
       const [txs, docs, clientRows, projectRows, serviceRows] = await Promise.all([
         loadTransactions(db, workspace.id),
@@ -2047,14 +2051,15 @@ export const businessRouter = router({
   /* ---------------- team ---------------- */
   team: router({
     list: protectedProcedure.query(async ({ ctx }) => {
-      const { db, workspace, role } = await actor(ctx);
-      requireArea(role, "team");
+      const { db, workspace, role, access } = await actor(ctx);
+      requireArea(access, "team");
       const rows = await db
         .select({
           id: workspaceMembers.id,
           userId: workspaceMembers.userId,
           role: workspaceMembers.role,
           title: workspaceMembers.title,
+          access: workspaceMembers.access,
           joinedAt: workspaceMembers.createdAt,
           name: users.name,
           email: users.email,
@@ -2071,9 +2076,48 @@ export const businessRouter = router({
         .where(eq(projects.workspaceId, workspace.id));
       return rows.map(member => ({
         ...member,
+        access: effectiveAccess(member.role, member.access),
         projects: assignments.filter(row => row.userId === member.userId).map(row => ({ id: row.projectId, name: row.name, status: row.status })),
       }));
     }),
+    /** Module catalogue for the access panel, with each role's starting access. */
+    modules: protectedProcedure.query(async ({ ctx }) => {
+      const { access } = await actor(ctx);
+      requireArea(access, "team");
+      return MODULES.map(module => ({
+        key: module.key,
+        label: module.label,
+        description: module.description,
+        startsOn: module.roles,
+      }));
+    }),
+    /** Grants or revokes one module for one member. Applies to their very next request. */
+    access: protectedProcedure
+      .input(z.object({ userId: intId, module: z.string().max(40), allowed: z.boolean() }))
+      .mutation(async ({ ctx, input }) => {
+        const { db, workspace, userId, access } = await actor(ctx);
+        requireArea(access, "team");
+        if (!isModuleKey(input.module)) throw new TRPCError({ code: "BAD_REQUEST", message: "Unknown module" });
+        const [target] = await db
+          .select()
+          .from(workspaceMembers)
+          .where(and(eq(workspaceMembers.workspaceId, workspace.id), eq(workspaceMembers.userId, input.userId)))
+          .limit(1);
+        if (!target) throw new TRPCError({ code: "NOT_FOUND", message: "Team member not found" });
+        if (target.role === "owner") {
+          throw new TRPCError({ code: "BAD_REQUEST", message: "Owners always keep full access" });
+        }
+        if (target.userId === userId && input.module === "team" && !input.allowed) {
+          throw new TRPCError({ code: "BAD_REQUEST", message: "You cannot remove your own access to team settings" });
+        }
+        const next = withOverride(target.access, input.module, input.allowed);
+        await db.update(workspaceMembers).set({ access: next }).where(eq(workspaceMembers.id, target.id));
+        await audit(db, workspace.id, userId, "team.access", "member", target.id, {
+          module: input.module,
+          allowed: input.allowed,
+        });
+        return { ok: true, access: effectiveAccess(target.role, next) };
+      }),
     update: protectedProcedure
       .input(
         z.object({
@@ -2083,8 +2127,8 @@ export const businessRouter = router({
         })
       )
       .mutation(async ({ ctx, input }) => {
-        const { db, workspace, role, userId } = await actor(ctx);
-        requireArea(role, "team");
+        const { db, workspace, role, userId, access } = await actor(ctx);
+        requireArea(access, "team");
         if (input.role === "owner" && role !== "owner") {
           throw new TRPCError({ code: "FORBIDDEN", message: "Only an owner can grant owner access" });
         }
@@ -2115,8 +2159,8 @@ export const businessRouter = router({
   admin: router({
     /** Owner/admin visibility across the whole workspace: people, money, catalogue state and the audit trail. */
     overview: protectedProcedure.query(async ({ ctx }) => {
-      const { db, workspace, role } = await actor(ctx);
-      if (!can(role, "team")) {
+      const { db, workspace, role, access } = await actor(ctx);
+      if (!has(access, "team")) {
         throw new TRPCError({ code: "FORBIDDEN", message: "Only owners and admins can open the control room." });
       }
       const [fin, clientRows, projectRows, serviceRows, memberRows, userRows, activityRows, auditRows, memoRows] =
@@ -2247,17 +2291,17 @@ export const businessRouter = router({
   search: protectedProcedure
     .input(z.object({ q: z.string().trim().min(1).max(120) }))
     .query(async ({ ctx, input }) => {
-      const { db, workspace, role } = await actor(ctx);
+      const { db, workspace, role, access } = await actor(ctx);
       const needle = `%${input.q}%`;
       const [clientRows, projectRows, serviceRows] = await Promise.all([
-        can(role, "crm")
+        has(access, "crm")
           ? db
               .select({ id: clients.id, code: clients.code, name: clients.name, company: clients.company })
               .from(clients)
               .where(and(eq(clients.workspaceId, workspace.id), or(like(clients.name, needle), like(clients.company, needle), like(clients.code, needle))!))
               .limit(6)
           : Promise.resolve([]),
-        can(role, "projects")
+        has(access, "projects")
           ? db
               .select({ id: projects.id, code: projects.code, name: projects.name, status: projects.status })
               .from(projects)
@@ -2270,7 +2314,7 @@ export const businessRouter = router({
           .where(and(eq(services.workspaceId, workspace.id), or(like(services.name, needle), like(services.category, needle))!))
           .limit(6),
       ]);
-      const [txRows, docRows] = can(role, "finance")
+      const [txRows, docRows] = has(access, "finance")
         ? await Promise.all([
             db
               .select({ id: transactions.id, description: transactions.description, amountMinor: transactions.amountMinor, occurredOn: transactions.occurredOn, kind: transactions.kind })

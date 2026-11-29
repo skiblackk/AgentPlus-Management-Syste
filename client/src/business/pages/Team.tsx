@@ -18,6 +18,7 @@ export default function Team() {
   const utils = trpc.useUtils();
   const session = trpc.business.session.useQuery();
   const query = trpc.business.team.list.useQuery();
+  const modules = trpc.business.team.modules.useQuery();
   const [editing, setEditing] = useState<{ userId: number; name: string; role: string; title: string } | null>(null);
   const [draft, setDraft] = useState({ role: "staff", title: "" });
 
@@ -30,6 +31,14 @@ export default function Team() {
     onError: error => toast.error(error.message),
   });
 
+  const toggleAccess = trpc.business.team.access.useMutation({
+    onSuccess: async () => {
+      toast.success("Access updated");
+      await Promise.all([utils.business.team.list.invalidate(), utils.business.session.invalidate()]);
+    },
+    onError: error => toast.error(error.message),
+  });
+
   if (query.isLoading) return <Loading label="Loading team" />;
   if (query.error) {
     return <Empty icon={<UsersRound size={18} />} title="Team unavailable" description={query.error.message} action={<Button onClick={() => void query.refetch()}>Try again</Button>} />;
@@ -37,6 +46,8 @@ export default function Team() {
 
   const members = query.data ?? [];
   const isOwner = session.data?.role === "owner";
+  const editingMember = editing ? members.find(member => member.userId === editing.userId) : undefined;
+  const editingIsOwner = editingMember?.role === "owner";
 
   return (
     <>
@@ -111,7 +122,7 @@ export default function Team() {
             <ShieldCheck size={15} />
             <div>
               <b>Financial data is restricted</b>
-              <p>Project managers and staff never receive revenue, expense or invoice figures from the API — not just hidden in the interface.</p>
+              <p>Project managers and staff never receive revenue, expense or invoice figures from the API unless an owner or admin grants finance access.</p>
             </div>
           </div>
         </Card>
@@ -149,6 +160,43 @@ export default function Team() {
           <p className="bx-hint">
             <Check size={12} /> Describe what this role can reach: {ROLES.find(role => role.value === draft.role)?.grants}
           </p>
+
+          <div className="bx-divider" />
+          <b style={{ fontSize: 12.5 }}>Module access</b>
+          <p className="bx-hint">
+            Tick what this member can reach. Toggles apply immediately; unticked modules fall back to the role default shown in the list.
+          </p>
+          {modules.isLoading ? (
+            <Loading label="Loading modules" />
+          ) : (
+            <div style={{ display: "grid", gap: 8 }}>
+              {(modules.data ?? []).map(module => {
+                const allowed = editingMember?.access?.[module.key as keyof NonNullable<typeof editingMember>["access"]] ?? false;
+                const startsOn = module.startsOn.includes(draft.role as "staff");
+                return (
+                  <label
+                    key={module.key}
+                    className="bx-switch-row"
+                    style={{ display: "flex", gap: 9, alignItems: "flex-start", opacity: editingIsOwner ? 0.6 : 1, cursor: editingIsOwner ? "not-allowed" : "pointer" }}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={allowed}
+                      disabled={editingIsOwner || toggleAccess.isPending}
+                      onChange={event => toggleAccess.mutate({ userId: editing!.userId, module: module.key, allowed: event.target.checked })}
+                      style={{ marginTop: 2 }}
+                    />
+                    <span style={{ flex: 1 }}>
+                      <b style={{ fontSize: 12 }}>{module.label}</b>
+                      {startsOn && <span className="bx-muted" style={{ fontSize: 10.5 }}> · role default</span>}
+                      <small className="bx-muted" style={{ display: "block", fontSize: 11 }}>{module.description}</small>
+                    </span>
+                  </label>
+                );
+              })}
+            </div>
+          )}
+          {editingIsOwner && <p className="bx-hint">Owners always hold every module.</p>}
           <p className="bx-hint">Only an owner can grant owner access, and the workspace always keeps at least one owner.</p>
         </Modal>
       )}

@@ -7,6 +7,7 @@ import { appRouter } from "../routers";
 import { createContext } from "./context";
 import { registerScheduledRoutes } from "./scheduled";
 import { registerIntegrationRoutes } from "../integrations";
+import { registerResearchRoutes } from "../research";
 
 /**
  * Every HTTP route the application serves, without a port listener and without
@@ -26,6 +27,7 @@ export function createApp() {
   });
   registerScheduledRoutes(app);
   registerIntegrationRoutes(app);
+  registerResearchRoutes(app);
   registerDevAuthRoutes(app);
   registerPasswordAuthRoutes(app);
   // tRPC API

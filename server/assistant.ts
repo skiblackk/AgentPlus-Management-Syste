@@ -15,6 +15,16 @@ import {
   transactions,
 } from "../drizzle/schema";
 import { actor, can, syncInvoiceStatus } from "./business";
+import { has } from "./access";
+
+/** The assistant has its own module switch, so an owner or admin can withdraw it per member. */
+async function assistantActor(ctx: Parameters<typeof actor>[0]) {
+  const membership = await actor(ctx);
+  if (!has(membership.access, "assistant")) {
+    throw new TRPCError({ code: "FORBIDDEN", message: "You do not have access to the AI assistant." });
+  }
+  return membership;
+}
 import { protectedProcedure, router } from "./_core/trpc";
 
 type Db = Awaited<ReturnType<typeof actor>>["db"];
@@ -546,7 +556,7 @@ export const assistantRouter = router({
   ask: protectedProcedure
     .input(z.object({ question: z.string().trim().min(2).max(500) }))
     .mutation(async ({ ctx, input }) => {
-      const { db, workspace, role, userId } = await actor(ctx);
+      const { db, workspace, role, userId } = await assistantActor(ctx);
       const history = await recentConversation(db, workspace.id, userId);
       const priorText = history
         .filter(row => row.role === "user")
@@ -860,7 +870,7 @@ export const assistantRouter = router({
 
   /** This person's recent conversation, so the assistant remembers what was already discussed. */
   history: protectedProcedure.query(async ({ ctx }) => {
-    const { db, workspace, userId } = await actor(ctx);
+    const { db, workspace, userId } = await assistantActor(ctx);
     const rows = await recentConversation(db, workspace.id, userId);
     return rows.map(row => ({
       id: row.id,
@@ -872,7 +882,7 @@ export const assistantRouter = router({
   }),
 
   clearHistory: protectedProcedure.mutation(async ({ ctx }) => {
-    const { db, workspace, userId } = await actor(ctx);
+    const { db, workspace, userId } = await assistantActor(ctx);
     await db
       .delete(assistantMessages)
       .where(and(eq(assistantMessages.workspaceId, workspace.id), eq(assistantMessages.userId, userId)));
@@ -935,7 +945,7 @@ export const assistantRouter = router({
       ])
     )
     .mutation(async ({ ctx, input }) => {
-      const { db, workspace, role, userId } = await actor(ctx);
+      const { db, workspace, role, userId } = await assistantActor(ctx);
 
       if (input.intent === "client.create") {
         if (!can(role, "crm")) throw new TRPCError({ code: "FORBIDDEN", message: "Your role cannot create clients" });

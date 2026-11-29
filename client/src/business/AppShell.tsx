@@ -2,6 +2,7 @@ import { useDeferredValue, useEffect, useMemo, useRef, useState, type ReactNode 
 import { Link, Redirect, useLocation } from "wouter";
 import {
   Bell,
+  BookOpen,
   Building2,
   Cable,
   ChevronDown,
@@ -35,14 +36,17 @@ import { useTheme } from "@/contexts/ThemeContext";
 import { initials, relativeTime } from "./format";
 import { Badge, Button, Input, Modal, StatusBadge, cls } from "./ui";
 
-const NAV: { label: string; items: { href: string; label: string; icon: ReactNode; permission?: "finance" | "crm" | "projects" | "team" }[] }[] = [
+type NavPermission = "dashboard" | "work" | "people" | "research" | "assistant" | "finance" | "crm" | "projects" | "catalog" | "team";
+
+const NAV: { label: string; items: { href: string; label: string; icon: ReactNode; permission?: NavPermission }[] }[] = [
   {
     label: "Workspace",
     items: [
-      { href: "/dashboard", label: "Overview", icon: <LayoutDashboard size={16} /> },
-      { href: "/work", label: "Work log", icon: <SquareKanban size={16} /> },
-      { href: "/people", label: "People", icon: <UsersRound size={16} /> },
-      { href: "/assistant", label: "AI assistant", icon: <Sparkles size={16} /> },
+      { href: "/dashboard", label: "Overview", icon: <LayoutDashboard size={16} />, permission: "dashboard" },
+      { href: "/work", label: "Work log", icon: <SquareKanban size={16} />, permission: "work" },
+      { href: "/people", label: "People", icon: <UsersRound size={16} />, permission: "people" },
+      { href: "/research", label: "Research", icon: <BookOpen size={16} />, permission: "research" },
+      { href: "/assistant", label: "AI assistant", icon: <Sparkles size={16} />, permission: "assistant" },
     ],
   },
   {
