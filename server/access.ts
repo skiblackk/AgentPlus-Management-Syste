@@ -14,6 +14,7 @@ export type ModuleKey =
   | "work"
   | "people"
   | "research"
+  | "messages"
   | "assistant"
   | "finance"
   | "crm"
@@ -35,6 +36,7 @@ export const MODULES: readonly {
   { key: "work", label: "Work log", description: "Boards, tasks and project work items.", roles: EVERYONE },
   { key: "people", label: "People", description: "Own attendance and leave. Managers see the team.", roles: EVERYONE },
   { key: "research", label: "Research library", description: "Team research notes, images, video and links.", roles: EVERYONE },
+  { key: "messages", label: "Team messages", description: "Private messages between members and owner/admin broadcasts.", roles: EVERYONE },
   { key: "assistant", label: "AI assistant", description: "The in-app assistant and its history.", roles: EVERYONE },
   { key: "finance", label: "Finance, invoices & reports", description: "Revenue, expenses, invoices, quotes and reports.", roles: ["owner", "admin", "finance"] },
   { key: "crm", label: "Clients", description: "Client records, contacts and history.", roles: ["owner", "admin", "finance", "project_manager"] },

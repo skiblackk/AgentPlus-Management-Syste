@@ -18,6 +18,7 @@ import ProjectDetail from "./business/pages/ProjectDetail";
 import Projects from "./business/pages/Projects";
 import Reports from "./business/pages/Reports";
 import Research from "./business/pages/Research";
+import Messages from "./business/pages/Messages";
 import Services from "./business/pages/Services";
 import Team from "./business/pages/Team";
 import Integrations from "./business/pages/Integrations";
@@ -36,6 +37,7 @@ function Router() {
       <Route path="/work"><Shell><WorkLog /></Shell></Route>
       <Route path="/people"><Shell><People /></Shell></Route>
       <Route path="/research"><Shell><Research /></Shell></Route>
+      <Route path="/messages"><Shell><Messages /></Shell></Route>
       <Route path="/clients"><Shell><Clients /></Shell></Route>
       <Route path="/clients/:id"><Shell><ClientDetail /></Shell></Route>
       <Route path="/projects"><Shell><Projects /></Shell></Route>

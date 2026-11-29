@@ -13,6 +13,7 @@ import {
   Loader2,
   LogOut,
   Menu,
+  MessagesSquare,
   ImagePlus,
   Moon,
   Package,
@@ -36,7 +37,7 @@ import { useTheme } from "@/contexts/ThemeContext";
 import { initials, relativeTime } from "./format";
 import { Badge, Button, Input, Modal, StatusBadge, cls } from "./ui";
 
-type NavPermission = "dashboard" | "work" | "people" | "research" | "assistant" | "finance" | "crm" | "projects" | "catalog" | "team";
+type NavPermission = "dashboard" | "work" | "people" | "research" | "messages" | "assistant" | "finance" | "crm" | "projects" | "catalog" | "team";
 
 const NAV: { label: string; items: { href: string; label: string; icon: ReactNode; permission?: NavPermission }[] }[] = [
   {
@@ -46,6 +47,7 @@ const NAV: { label: string; items: { href: string; label: string; icon: ReactNod
       { href: "/work", label: "Work log", icon: <SquareKanban size={16} />, permission: "work" },
       { href: "/people", label: "People", icon: <UsersRound size={16} />, permission: "people" },
       { href: "/research", label: "Research", icon: <BookOpen size={16} />, permission: "research" },
+      { href: "/messages", label: "Messages", icon: <MessagesSquare size={16} />, permission: "messages" },
       { href: "/assistant", label: "AI assistant", icon: <Sparkles size={16} />, permission: "assistant" },
     ],
   },

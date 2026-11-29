@@ -536,3 +536,39 @@ export const researchAssets = mysqlTable("researchAssets", {
 
 export type ResearchPost = typeof researchPosts.$inferSelect;
 export type ResearchAsset = typeof researchAssets.$inferSelect;
+
+export const MESSAGE_KINDS = ["direct", "broadcast"] as const;
+
+/**
+ * Team messaging. A direct message names one recipient and is only ever returned to its sender
+ * and recipient. A broadcast leaves `recipientUserId` null and is readable by the whole workspace;
+ * only owners and admins may send one.
+ */
+export const teamMessages = mysqlTable("teamMessages", {
+  id: int("id").autoincrement().primaryKey(),
+  workspaceId: int("workspaceId").notNull(),
+  senderUserId: int("senderUserId").notNull(),
+  recipientUserId: int("recipientUserId"),
+  kind: mysqlEnum("kind", MESSAGE_KINDS).notNull().default("direct"),
+  body: text("body").notNull(),
+  createdAt: createdAt(),
+}, table => ({
+  workspaceIndex: index("team_messages_workspace_idx").on(table.workspaceId),
+  recipientIndex: index("team_messages_recipient_idx").on(table.recipientUserId),
+  senderIndex: index("team_messages_sender_idx").on(table.senderUserId),
+}));
+
+/** Per-member read state, so unread counts belong to a person rather than the workspace. */
+export const teamMessageReads = mysqlTable("teamMessageReads", {
+  id: int("id").autoincrement().primaryKey(),
+  workspaceId: int("workspaceId").notNull(),
+  messageId: int("messageId").notNull(),
+  userId: int("userId").notNull(),
+  readAt: timestamp("readAt").defaultNow().notNull(),
+}, table => ({
+  readUnique: uniqueIndex("team_message_reads_message_user_uq").on(table.messageId, table.userId),
+  userIndex: index("team_message_reads_user_idx").on(table.workspaceId, table.userId),
+}));
+
+export type TeamMessage = typeof teamMessages.$inferSelect;
+export type TeamMessageRead = typeof teamMessageReads.$inferSelect;
