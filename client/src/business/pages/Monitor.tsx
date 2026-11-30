@@ -68,7 +68,7 @@ export default function Monitor() {
   // Probe once when the page opens, then only when the person asks for it.
   const probed = useRef(false);
   useEffect(() => {
-    if (!overview.data || probed.current || overview.data.monitors.length === 0) return;
+    if (!overview.data || overview.data.setupRequired || probed.current || overview.data.monitors.length === 0) return;
     probed.current = true;
     check.mutate({});
   }, [overview.data]);
@@ -111,6 +111,18 @@ export default function Monitor() {
         title="Project monitor unavailable"
         description={overview.error.message}
         action={<Button onClick={() => void overview.refetch()}>Try again</Button>}
+      />
+    );
+  }
+
+  // The monitor tables exist locally but not yet on the database this deployment talks to.
+  if (overview.data?.setupRequired) {
+    return (
+      <Empty
+        icon={<AlertTriangle size={18} />}
+        title="Project monitor is not set up on this database yet"
+        description="The monitor tables have not been created here, so there is nothing to show. Run the project monitor migration (drizzle/0011_project_monitor.sql) against this database, then reload."
+        action={<Button onClick={() => void overview.refetch()}>Reload</Button>}
       />
     );
   }

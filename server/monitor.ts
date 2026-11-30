@@ -212,6 +212,25 @@ async function seedStarters(actorState: Actor) {
   }
 }
 
+/** True when MySQL rejected a query because the monitor tables have not been migrated yet. */
+export function isMissingMonitorTable(error: unknown): boolean {
+  const seen = new Set<unknown>();
+  let current = error as { code?: unknown; message?: unknown; cause?: unknown } | undefined;
+  while (current && typeof current === "object" && !seen.has(current)) {
+    seen.add(current);
+    const code = typeof current.code === "string" ? current.code : "";
+    const message = typeof current.message === "string" ? current.message : "";
+    if (code === "ER_NO_SUCH_TABLE" || /table .*(doesn't|does not) exist/i.test(message)) return true;
+    current = current.cause as typeof current;
+  }
+  return false;
+}
+
+/** What the page gets while the monitor migration is still outstanding on this database. */
+function pendingSetupOverview() {
+  return { monitors: [], checkedAt: new Date().toISOString(), setupRequired: true };
+}
+
 async function readOverview(actorState: Actor) {
   const { db, workspace } = actorState;
   await seedStarters(actorState);
@@ -221,7 +240,7 @@ async function readOverview(actorState: Actor) {
     .where(eq(projectMonitors.workspaceId, workspace.id))
     .orderBy(asc(projectMonitors.sortOrder), asc(projectMonitors.name));
 
-  if (monitors.length === 0) return { monitors: [], checkedAt: new Date().toISOString() };
+  if (monitors.length === 0) return { monitors: [], checkedAt: new Date().toISOString(), setupRequired: false };
 
   const histories = await Promise.all(
     monitors.map(monitor =>
@@ -275,6 +294,7 @@ async function readOverview(actorState: Actor) {
       };
     }),
     checkedAt: new Date().toISOString(),
+    setupRequired: false,
   };
 }
 
@@ -308,7 +328,12 @@ export const monitorRouter = router({
   overview: protectedProcedure.query(async ({ ctx }) => {
     const actorState = await actor(ctx);
     requireMonitor(actorState);
-    return readOverview(actorState);
+    try {
+      return await readOverview(actorState);
+    } catch (error) {
+      if (isMissingMonitorTable(error)) return pendingSetupOverview();
+      throw error;
+    }
   }),
 
   /** Probes every active site (or the given ones) and returns the refreshed overview. */
@@ -317,34 +342,39 @@ export const monitorRouter = router({
     .mutation(async ({ ctx, input }) => {
       const actorState = await actor(ctx);
       requireMonitor(actorState);
-      const { db, workspace } = actorState;
-      const ids = input?.ids?.length ? input.ids : null;
+      try {
+        const { db, workspace } = actorState;
+        const ids = input?.ids?.length ? input.ids : null;
 
-      const rows = await db
-        .select()
-        .from(projectMonitors)
-        .where(
-          ids
-            ? and(eq(projectMonitors.workspaceId, workspace.id), inArray(projectMonitors.id, ids))
-            : and(eq(projectMonitors.workspaceId, workspace.id), eq(projectMonitors.active, true))
+        const rows = await db
+          .select()
+          .from(projectMonitors)
+          .where(
+            ids
+              ? and(eq(projectMonitors.workspaceId, workspace.id), inArray(projectMonitors.id, ids))
+              : and(eq(projectMonitors.workspaceId, workspace.id), eq(projectMonitors.active, true))
+          );
+
+        await Promise.all(
+          rows.map(async monitor => {
+            const result = await probeMonitor(monitor.url);
+            await db.insert(projectMonitorChecks).values({
+              workspaceId: workspace.id,
+              monitorId: monitor.id,
+              ok: result.ok,
+              statusCode: result.statusCode,
+              latencyMs: result.latencyMs,
+              detail: result.detail,
+            });
+            await pruneHistory(actorState, monitor.id);
+          })
         );
 
-      await Promise.all(
-        rows.map(async monitor => {
-          const result = await probeMonitor(monitor.url);
-          await db.insert(projectMonitorChecks).values({
-            workspaceId: workspace.id,
-            monitorId: monitor.id,
-            ok: result.ok,
-            statusCode: result.statusCode,
-            latencyMs: result.latencyMs,
-            detail: result.detail,
-          });
-          await pruneHistory(actorState, monitor.id);
-        })
-      );
-
-      return readOverview(actorState);
+        return await readOverview(actorState);
+      } catch (error) {
+        if (isMissingMonitorTable(error)) return pendingSetupOverview();
+        throw error;
+      }
     }),
 
   create: protectedProcedure.input(z.object(monitorFields)).mutation(async ({ ctx, input }) => {
