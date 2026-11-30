@@ -80,6 +80,23 @@ function normalizeEmail(value: unknown): string {
   return typeof value === "string" ? value.trim().toLowerCase() : "";
 }
 
+/**
+ * Drizzle wraps driver failures, so the MySQL error (code, message) sits on `cause`.
+ * Without walking it, a failed query logs only "Failed query: select ...".
+ */
+function describeError(error: unknown): string {
+  const parts: string[] = [];
+  const seen = new Set<unknown>();
+  let current: unknown = error;
+  while (current instanceof Error && !seen.has(current)) {
+    seen.add(current);
+    const code = (current as { code?: unknown }).code;
+    parts.push(typeof code === "string" ? `${code}: ${current.message}` : current.message);
+    current = (current as { cause?: unknown }).cause;
+  }
+  return parts.length ? parts.join(" <- ") : String(error);
+}
+
 function normalizeName(value: unknown): string {
   return typeof value === "string" ? value.trim().replace(/\s+/g, " ").slice(0, 120) : "";
 }
@@ -202,7 +219,7 @@ export function registerPasswordAuthRoutes(app: Express) {
       }
       console.error(
         "[Auth] Account creation failed:",
-        error instanceof Error ? error.message : error
+        describeError(error)
       );
       res.status(500).json({ error: "Account could not be created" });
     }
@@ -240,7 +257,7 @@ export function registerPasswordAuthRoutes(app: Express) {
       await issueSession(req, res, { openId: user.openId, name: user.name });
       res.json({ ok: true });
     } catch (error) {
-      console.error("[Auth] Sign-in failed:", error instanceof Error ? error.message : error);
+      console.error("[Auth] Sign-in failed:", describeError(error));
       res.status(500).json({ error: "Sign-in failed" });
     }
   });
