@@ -34,6 +34,14 @@ import { toast } from "sonner";
 import { useAuth } from "@/_core/hooks/useAuth";
 import { trpc } from "@/lib/trpc";
 import { useTheme } from "@/contexts/ThemeContext";
+import {
+  alertPermission,
+  alertsEnabled,
+  askForAlerts,
+  setAlertsEnabled,
+  showAlert,
+  useDesktopAlerts,
+} from "./desktopAlerts";
 import { initials, relativeTime } from "./format";
 import { Badge, Button, Input, Modal, StatusBadge, cls } from "./ui";
 
@@ -88,7 +96,9 @@ export default function AppShell({ children }: { children: ReactNode }) {
   const session = trpc.business.session.useQuery(undefined, { enabled: Boolean(auth.user), retry: 1 });
   const notifications = trpc.business.notifications.list.useQuery(undefined, {
     enabled: Boolean(auth.user),
-    refetchInterval: 60000,
+    // Keep polling while the tab sits in the background: that is exactly when a laptop alert helps.
+    refetchInterval: 30000,
+    refetchIntervalInBackground: true,
   });
   const markRead = trpc.business.notifications.markRead.useMutation({
     onSuccess: () => void notifications.refetch(),
@@ -157,6 +167,50 @@ export default function AppShell({ children }: { children: ReactNode }) {
   );
 
   const unread = notifications.data?.unread ?? 0;
+
+  const meId = session.data?.user.id ?? null;
+  const [alertsOn, setAlertsOn] = useState(false);
+  const [alertState, setAlertState] = useState<NotificationPermission | "unsupported">(() => alertPermission());
+
+  useEffect(() => {
+    setAlertState(alertPermission());
+  }, []);
+
+  useEffect(() => {
+    setAlertsOn(Boolean(meId) && alertsEnabled(meId as number) && alertPermission() === "granted");
+  }, [meId]);
+
+  useDesktopAlerts(notifications.data?.rows, {
+    enabled: alertsOn,
+    userId: meId,
+    onOpen: link => {
+      if (link) setLocation(link);
+    },
+  });
+
+  const toggleAlerts = async () => {
+    if (!meId) return;
+    if (alertsOn) {
+      setAlertsEnabled(meId, false);
+      setAlertsOn(false);
+      toast.success("Laptop alerts off");
+      return;
+    }
+    const result = await askForAlerts();
+    setAlertState(result);
+    if (result !== "granted") {
+      toast.error(
+        result === "denied"
+          ? "This browser blocked notifications for AgentPlus. Allow them in the site settings."
+          : "Laptop alerts need notification permission"
+      );
+      return;
+    }
+    setAlertsEnabled(meId, true);
+    setAlertsOn(true);
+    toast.success("Laptop alerts on");
+  };
+
   const go = (href: string) => {
     setPaletteOpen(false);
     setQuery("");
@@ -342,6 +396,34 @@ export default function AppShell({ children }: { children: ReactNode }) {
                         </div>
                       </button>
                     ))}
+                  </div>
+                  <div className="bx-notif-foot">
+                    <div>
+                      <b>Laptop alerts</b>
+                      <small>
+                        {alertState === "unsupported"
+                          ? "This browser cannot show them"
+                          : alertState === "denied"
+                            ? "Blocked — allow notifications for this site in your browser"
+                            : alertsOn
+                              ? "New activity pops up even while you are in another tab"
+                              : "Pop up new activity while this tab runs in the background"}
+                      </small>
+                    </div>
+                    {alertState !== "unsupported" && alertState !== "denied" && (
+                      <Button size="sm" variant={alertsOn ? "ghost" : "outline"} onClick={() => void toggleAlerts()}>
+                        {alertsOn ? "Turn off" : "Turn on"}
+                      </Button>
+                    )}
+                    {alertsOn && (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => showAlert("AgentPlus alerts are on", "New activity will pop up here while the tab is in the background.")}
+                      >
+                        Test
+                      </Button>
+                    )}
                   </div>
                 </div>
               )}

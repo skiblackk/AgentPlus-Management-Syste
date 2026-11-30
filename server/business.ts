@@ -381,9 +381,17 @@ export async function notify(
   kind: string,
   title: string,
   body: string,
-  link?: string
+  link?: string,
+  options: { actorUserId?: number | null } = {}
 ) {
-  await db.insert(businessNotifications).values({ workspaceId, kind, title: title.slice(0, 200), body: body.slice(0, 500), link });
+  await db.insert(businessNotifications).values({
+    workspaceId,
+    actorUserId: options.actorUserId ?? null,
+    kind,
+    title: title.slice(0, 200),
+    body: body.slice(0, 500),
+    link,
+  });
 }
 
 export async function audit(
@@ -760,7 +768,7 @@ export const businessRouter = router({
         const id = inserted.insertId;
         await db.update(clients).set({ code: `CL-${String(1000 + id).slice(1)}` }).where(eq(clients.id, id));
         await logActivity(db, workspace.id, userId, "client.created", `New client added: ${input.name}`, { entityType: "client", entityId: id });
-        await notify(db, workspace.id, "client", "New client added", `${input.name} was added to the CRM.`, `/clients/${id}`);
+        await notify(db, workspace.id, "client", "New client added", `${input.name} was added to the CRM.`, `/clients/${id}`, { actorUserId: userId });
         return { id };
       }),
 
@@ -1128,7 +1136,7 @@ export const businessRouter = router({
         const id = inserted.insertId;
         await db.update(projects).set({ code: `PRJ-${String(1000 + id).slice(1)}` }).where(eq(projects.id, id));
         await logActivity(db, workspace.id, userId, "project.created", `New project created: ${input.name}`, { entityType: "project", entityId: id });
-        await notify(db, workspace.id, "project", "New project", `${input.name} has been created.`, `/projects/${id}`);
+        await notify(db, workspace.id, "project", "New project", `${input.name} has been created.`, `/projects/${id}`, { actorUserId: userId });
         return { id };
       }),
 
@@ -1460,7 +1468,7 @@ export const businessRouter = router({
           amountMinor: input.amountMinor,
         });
         if (input.kind === "income" && input.status === "received") {
-          await notify(db, workspace.id, "payment", "Payment received", `${input.description ?? "Income"} recorded.`, "/finance");
+          await notify(db, workspace.id, "payment", "Payment received", `${input.description ?? "Income"} recorded.`, "/finance", { actorUserId: userId });
         }
         return { id };
       }),
@@ -1740,7 +1748,7 @@ export const businessRouter = router({
           entityId: id,
           amountMinor: total,
         });
-        await notify(db, workspace.id, "document", `${input.type} ${number}`, `Created for ${client.name}.`, `/documents?doc=${id}`);
+        await notify(db, workspace.id, "document", `${input.type} ${number}`, `Created for ${client.name}.`, `/documents?doc=${id}`, { actorUserId: userId });
         return { id, number };
       }),
 
@@ -1936,7 +1944,7 @@ export const businessRouter = router({
           entityId: doc.id,
           amountMinor: input.amountMinor,
         });
-        await notify(db, workspace.id, "payment", "Payment received", `${client?.name ?? "Client"} paid ${doc.number}.`, `/documents?doc=${doc.id}`);
+        await notify(db, workspace.id, "payment", "Payment received", `${client?.name ?? "Client"} paid ${doc.number}.`, `/documents?doc=${doc.id}`, { actorUserId: userId });
         return { id: inserted.insertId };
       }),
   }),

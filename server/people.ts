@@ -204,7 +204,7 @@ export const peopleRouter = router({
           startDate: input.startDate,
           endDate: input.endDate,
         });
-        await notify(db, workspace.id, "leave", "Leave requested", "A new leave request is awaiting review.", "/people");
+        await notify(db, workspace.id, "leave", "Leave requested", "A new leave request is awaiting review.", "/people", { actorUserId: userId });
         return { id };
       }),
 
@@ -286,7 +286,7 @@ export const peopleRouter = router({
           status: input.status,
           note: input.note ?? null,
         });
-        await notify(db, workspace.id, "leave", `Leave ${input.status}`, `A leave request was ${input.status}.`, "/people");
+        await notify(db, workspace.id, "leave", `Leave ${input.status}`, `A leave request was ${input.status}.`, "/people", { actorUserId: userId });
         return { ok: true };
       }),
 

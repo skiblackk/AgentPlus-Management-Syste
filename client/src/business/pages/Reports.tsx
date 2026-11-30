@@ -39,6 +39,9 @@ export default function Reports() {
   const [custom, setCustom] = useState({ from: monthStartIso(), to: today });
   const range = useMemo(() => rangeFor(period, custom), [period, custom]);
   const query = trpc.business.reports.useQuery(range);
+  const session = trpc.business.session.useQuery();
+  const workspace = session.data?.workspace;
+  const periodLabel = REPORT_PERIODS.find(option => option.value === period)?.label.split(" — ")[0] ?? "Custom range";
 
   const exportCsv = () => {
     if (!query.data) return;
@@ -93,6 +96,20 @@ export default function Reports() {
 
   return (
     <>
+      <div className="bx-print-doc">
+        <div className="bx-print-brand">
+          {workspace?.logoUrl ? (
+            <img src={workspace.logoUrl} alt={`${workspace.name} logo`} />
+          ) : (
+            <span className="bx-print-brand-mark">{(workspace?.name || "A")[0].toUpperCase()}</span>
+          )}
+          <b>{workspace?.name || "AgentPlus"}</b>
+          <span>Generated {new Date().toLocaleString("en-SG", { dateStyle: "medium", timeStyle: "short" })}</span>
+        </div>
+        <h2>Business report</h2>
+        <p>{periodLabel} · {shortDate(range.from)} – {shortDate(range.to)} · figures in USD</p>
+      </div>
+
       <PageHeader
         eyebrow="Reporting"
         title="Business reports"

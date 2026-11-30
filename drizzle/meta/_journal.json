@@ -71,6 +71,13 @@
       "when": 1795944000000,
       "tag": "0009_team_messages",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "5",
+      "when": 1795945000000,
+      "tag": "0010_research_collaboration",
+      "breakpoints": true
     }
   ]
 }

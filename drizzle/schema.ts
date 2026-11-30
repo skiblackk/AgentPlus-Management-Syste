@@ -425,6 +425,8 @@ export const auditLogs = mysqlTable("auditLogs", {
 export const businessNotifications = mysqlTable("businessNotifications", {
   id: int("id").autoincrement().primaryKey(),
   workspaceId: int("workspaceId").notNull(),
+  /** Who caused the event, so a person is never alerted on their laptop about their own action. */
+  actorUserId: int("actorUserId"),
   kind: varchar("kind", { length: 40 }).notNull(),
   title: varchar("title", { length: 200 }).notNull(),
   body: varchar("body", { length: 500 }).notNull().default(""),
@@ -536,6 +538,56 @@ export const researchAssets = mysqlTable("researchAssets", {
 
 export type ResearchPost = typeof researchPosts.$inferSelect;
 export type ResearchAsset = typeof researchAssets.$inferSelect;
+
+export const RESEARCH_EDIT_STATUSES = ["pending", "approved", "declined", "revoked"] as const;
+
+/**
+ * A teammate asking the author of a research entry for permission to edit it. One row per
+ * (entry, asker): asking again refreshes the row, and an approval grants editing until revoked.
+ */
+export const researchEditRequests = mysqlTable("researchEditRequests", {
+  id: int("id").autoincrement().primaryKey(),
+  workspaceId: int("workspaceId").notNull(),
+  postId: int("postId").notNull(),
+  requesterUserId: int("requesterUserId").notNull(),
+  ownerUserId: int("ownerUserId").notNull(),
+  message: varchar("message", { length: 500 }).notNull().default(""),
+  status: mysqlEnum("status", RESEARCH_EDIT_STATUSES).notNull().default("pending"),
+  decisionNote: varchar("decisionNote", { length: 500 }),
+  decidedAt: timestamp("decidedAt"),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+}, table => ({
+  pairUnique: uniqueIndex("research_edit_requests_pair_uq").on(table.postId, table.requesterUserId),
+  postIndex: index("research_edit_requests_post_idx").on(table.postId),
+  ownerIndex: index("research_edit_requests_owner_idx").on(table.workspaceId, table.ownerUserId, table.status),
+  requesterIndex: index("research_edit_requests_requester_idx").on(table.workspaceId, table.requesterUserId),
+}));
+
+/**
+ * A merged copy of two research entries. `diff` is a unified diff kept in its own record so the
+ * originals are never touched; `summary` is the AI's best-of-both write-up of the pair.
+ */
+export const researchMerges = mysqlTable("researchMerges", {
+  id: int("id").autoincrement().primaryKey(),
+  workspaceId: int("workspaceId").notNull(),
+  createdByUserId: int("createdByUserId").notNull(),
+  title: varchar("title", { length: 240 }).notNull(),
+  topic: varchar("topic", { length: 80 }).notNull().default(""),
+  sourceIds: json("sourceIds").$type<number[]>().notNull(),
+  sources: json("sources").$type<{ id: number; title: string; author: string }[]>(),
+  diff: mediumtext("diff").notNull(),
+  summary: mediumtext("summary"),
+  summaryModel: varchar("summaryModel", { length: 80 }),
+  summarisedAt: timestamp("summarisedAt"),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+}, table => ({
+  workspaceIndex: index("research_merges_workspace_idx").on(table.workspaceId, table.createdAt),
+}));
+
+export type ResearchEditRequest = typeof researchEditRequests.$inferSelect;
+export type ResearchMerge = typeof researchMerges.$inferSelect;
 
 export const MESSAGE_KINDS = ["direct", "broadcast"] as const;
 

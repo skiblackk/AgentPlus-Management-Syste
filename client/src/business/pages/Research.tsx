@@ -1,23 +1,29 @@
 import { useMemo, useState } from "react";
 import {
   BookOpen,
+  Check,
+  Clock,
+  Download,
   FileVideo,
+  GitMerge,
   ImagePlus,
   Link2,
   Loader2,
+  Lock,
   Pencil,
   Pin,
   PinOff,
   Play,
   Plus,
   Search,
+  Sparkles,
   Trash2,
   Upload,
   X,
 } from "lucide-react";
 import { toast } from "sonner";
 import { trpc } from "@/lib/trpc";
-import { Badge, Button, Empty, Field, Input, Loading, Modal, PageHeader, Select, Textarea } from "../ui";
+import { Badge, Button, Empty, Field, Input, Loading, Modal, PageHeader, Select, Textarea, cls } from "../ui";
 
 const MAX_VIDEO_BYTES = 20 * 1024 * 1024;
 const MAX_IMAGE_EDGE = 1600;
@@ -102,8 +108,18 @@ export default function Research() {
   const [draft, setDraft] = useState<Draft>(emptyDraft);
   const [busy, setBusy] = useState<string | null>(null);
   const [editing, setEditing] = useState<{ title: string; topic: string; body: string } | null>(null);
+  const [requestFor, setRequestFor] = useState<{ id: number; title: string } | null>(null);
+  const [requestNote, setRequestNote] = useState("");
+  const [requestsOpen, setRequestsOpen] = useState(false);
+  const [mergeOpen, setMergeOpen] = useState(false);
+  const [mergeLeft, setMergeLeft] = useState<number | null>(null);
+  const [mergeRight, setMergeRight] = useState<number | null>(null);
+  const [mergeId, setMergeId] = useState<number | null>(null);
 
   const detail = trpc.research.get.useQuery({ id: openId ?? 0 }, { enabled: openId !== null });
+  const requests = trpc.research.editRequests.useQuery(undefined, { retry: 1 });
+  const merges = trpc.research.merge.list.useQuery(undefined, { retry: 1 });
+  const mergeDetail = trpc.research.merge.get.useQuery({ id: mergeId ?? 0 }, { enabled: mergeId !== null });
 
   const refreshFeed = () => utils.research.feed.invalidate();
 
@@ -152,6 +168,51 @@ export default function Research() {
     onError: error => toast.error(error.message),
   });
 
+  const requestEdit = trpc.research.requestEdit.useMutation({
+    onSuccess: async () => {
+      toast.success("Permission requested");
+      setRequestFor(null);
+      setRequestNote("");
+      await Promise.all([
+        refreshFeed(),
+        utils.research.get.invalidate(),
+        utils.research.editRequests.invalidate(),
+      ]);
+    },
+    onError: error => toast.error(error.message),
+  });
+
+  const decideRequest = trpc.research.decideEditRequest.useMutation({
+    onSuccess: async (_result, variables) => {
+      toast.success(variables.status === "approved" ? "Permission granted" : variables.status === "declined" ? "Request declined" : "Permission withdrawn");
+      await Promise.all([
+        refreshFeed(),
+        utils.research.get.invalidate(),
+        utils.research.editRequests.invalidate(),
+      ]);
+    },
+    onError: error => toast.error(error.message),
+  });
+
+  const summarise = trpc.research.merge.summarise.useMutation({
+    onSuccess: async () => {
+      await Promise.all([utils.research.merge.get.invalidate(), utils.research.merge.list.invalidate()]);
+    },
+    onError: error => toast.error(error.message),
+  });
+
+  const createMerge = trpc.research.merge.create.useMutation({
+    onSuccess: async created => {
+      setMergeOpen(false);
+      setMergeLeft(null);
+      setMergeRight(null);
+      setMergeId(created.id);
+      await utils.research.merge.list.invalidate();
+      summarise.mutate({ id: created.id });
+    },
+    onError: error => toast.error(error.message),
+  });
+
   const posts = feed.data?.posts ?? [];
   const topics = feed.data?.topics ?? [];
   const visible = useMemo(() => {
@@ -162,6 +223,24 @@ export default function Research() {
       return `${post.title} ${post.topic} ${post.excerpt}`.toLowerCase().includes(needle);
     });
   }, [posts, query, topic]);
+
+  const incoming = requests.data?.incoming ?? [];
+  const outgoing = requests.data?.outgoing ?? [];
+  const detailPost = detail.data;
+  const myAsk = detailPost && !detailPost.isMine ? detailPost.permissions[0] ?? null : null;
+  const asks = detailPost?.isMine ? detailPost.permissions.filter(permission => permission.status === "pending") : [];
+  const approvedEditors = detailPost?.isMine ? detailPost.permissions.filter(permission => permission.status === "approved") : [];
+
+  const downloadDiff = () => {
+    if (!mergeDetail.data) return;
+    const blob = new Blob([mergeDetail.data.diff], { type: "text/x-diff;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `${mergeDetail.data.title.replace(/[^a-z0-9]+/gi, "-").replace(/^-+|-+$/g, "").toLowerCase() || "research"}-merge-${mergeDetail.data.id}.diff`;
+    link.click();
+    URL.revokeObjectURL(url);
+  };
 
   const addImages = async (files: FileList | null) => {
     if (!files?.length) return;
@@ -286,6 +365,14 @@ export default function Research() {
           {topics.map(value => <option key={value} value={value}>{value}</option>)}
         </Select>
         <div className="bx-toolbar-spacer" />
+        {incoming.length > 0 && (
+          <Button size="sm" variant="outline" icon={<Lock size={13} />} onClick={() => setRequestsOpen(true)}>
+            {incoming.length} edit {incoming.length === 1 ? "request" : "requests"}
+          </Button>
+        )}
+        <Button size="sm" variant="outline" icon={<GitMerge size={13} />} onClick={() => setMergeOpen(true)}>
+          Merge research
+        </Button>
         <small className="bx-muted">{visible.length} of {posts.length} entries</small>
       </div>
 
@@ -308,6 +395,13 @@ export default function Research() {
               <div className="bx-card-body" style={{ display: "flex", flexDirection: "column", gap: 8, height: "100%" }}>
                 <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
                   {post.pinned && <Badge tone="amber"><Pin size={10} /> Pinned</Badge>}
+                  {post.isMine && <Badge tone="green">Yours</Badge>}
+                  {post.pendingRequests > 0 && (
+                    <Badge tone="red">{post.pendingRequests} edit {post.pendingRequests === 1 ? "ask" : "asks"}</Badge>
+                  )}
+                  {!post.canEdit && !post.isMine && post.myRequestStatus === "pending" && (
+                    <Badge tone="amber">Permission pending</Badge>
+                  )}
                   {post.topic && <Badge tone="violet">{post.topic}</Badge>}
                 </div>
                 <b style={{ fontSize: 14.5, lineHeight: 1.35 }}>{post.title}</b>
@@ -360,7 +454,7 @@ export default function Research() {
           wide
           footer={
             <>
-              {detail.data.canManage && (
+              {detail.data.canDelete && (
                 <Button variant="danger" icon={<Trash2 size={13} />} loading={remove.isPending} onClick={() => remove.mutate({ id: detail.data!.id })}>
                   Delete
                 </Button>
@@ -374,7 +468,7 @@ export default function Research() {
                   {detail.data.pinned ? "Unpin" : "Pin"}
                 </Button>
               )}
-              {detail.data.canManage && (
+              {detail.data.canEdit && (
                 <Button
                   icon={<Pencil size={13} />}
                   onClick={() => setEditing({ title: detail.data!.title, topic: detail.data!.topic, body: detail.data!.body })}
@@ -382,12 +476,97 @@ export default function Research() {
                   Edit text
                 </Button>
               )}
+              {!detail.data.canEdit && !detail.data.isMine && (
+                <Button
+                  icon={<Lock size={13} />}
+                  disabled={myAsk?.status === "pending"}
+                  onClick={() => {
+                    setRequestNote("");
+                    setRequestFor({ id: detail.data!.id, title: detail.data!.title });
+                  }}
+                >
+                  {myAsk?.status === "pending" ? "Request pending" : myAsk?.status === "declined" ? "Ask again" : "Request edit permission"}
+                </Button>
+              )}
               <Button variant="primary" onClick={() => setOpenId(null)}>Close</Button>
             </>
           }
         >
+          <div className="bx-permission-note">
+            {detail.data.isMine ? <Sparkles size={14} /> : <Lock size={14} />}
+            <div>
+              <b>{detail.data.isMine ? "This research is yours" : `Owned by ${detail.data.authorName}`}</b>
+              <p>
+                {detail.data.isMine
+                  ? "Colleagues can read it and merge it into a diff, but only you edit it — or whoever you approve."
+                  : detail.data.canEdit
+                    ? "They approved your request, so you can edit this entry and its media."
+                    : myAsk?.status === "pending"
+                      ? "Your request is waiting for their answer. The entry stays read-only until they approve."
+                      : myAsk?.status === "declined"
+                        ? "They declined your request. You can ask again with more detail."
+                        : "Reading is open to the team. Editing needs the author's permission."}
+              </p>
+            </div>
+          </div>
+
+          {asks.length > 0 && (
+            <div className="bx-ask-list">
+              {asks.map(ask => (
+                <div key={ask.id} className="bx-ask">
+                  <div>
+                    <b>{ask.requesterName} wants to edit</b>
+                    {ask.message && <p>“{ask.message}”</p>}
+                  </div>
+                  <div className="bx-ask-actions">
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      loading={decideRequest.isPending}
+                      onClick={() => decideRequest.mutate({ id: ask.id, status: "declined" })}
+                    >
+                      Decline
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="primary"
+                      icon={<Check size={12} />}
+                      loading={decideRequest.isPending}
+                      onClick={() => decideRequest.mutate({ id: ask.id, status: "approved" })}
+                    >
+                      Approve
+                    </Button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {approvedEditors.length > 0 && (
+            <div className="bx-ask" style={{ marginBottom: 12 }}>
+              <div>
+                <b>Can edit too</b>
+                <p>{approvedEditors.map(editor => editor.requesterName).join(", ")}</p>
+              </div>
+              <div className="bx-ask-actions">
+                {approvedEditors.map(editor => (
+                  <Button
+                    key={editor.id}
+                    size="sm"
+                    variant="ghost"
+                    loading={decideRequest.isPending}
+                    onClick={() => decideRequest.mutate({ id: editor.id, status: "revoked" })}
+                  >
+                    Withdraw {editor.requesterName.split(" ")[0]}
+                  </Button>
+                ))}
+              </div>
+            </div>
+          )}
+
           <article style={{ whiteSpace: "pre-wrap", fontSize: 13.5, lineHeight: 1.6 }}>{detail.data.body}</article>
 
+          {detail.data.canEdit && (
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 14 }}>
             <label className="bx-btn bx-btn-sm bx-btn-outline" style={{ cursor: "pointer" }}>
               {busy === "attach-image" ? <Loader2 size={13} className="bx-spin" /> : <ImagePlus size={13} />} Add picture
@@ -399,6 +578,7 @@ export default function Research() {
             </label>
             <AddLinkInline onAdd={url => attach.mutate({ postId: openId, kind: "link", url })} loading={attach.isPending} />
           </div>
+          )}
 
           <div style={{ display: "flex", flexDirection: "column", gap: 12, marginTop: 14 }}>
             {detail.data.assets.filter(asset => asset.kind === "image").length > 0 && (
@@ -411,7 +591,7 @@ export default function Research() {
                       loading="lazy"
                       style={{ width: "100%", height: 140, objectFit: "cover", borderRadius: 10, border: "1px solid var(--bx-line)" }}
                     />
-                    {detail.data!.canManage && (
+                    {detail.data!.canEdit && (
                       <button
                         className="bx-icon-btn"
                         aria-label="Remove picture"
@@ -431,7 +611,7 @@ export default function Research() {
                 <video controls preload="metadata" src={`/api/research/assets/${asset.id}`} style={{ width: "100%", borderRadius: 10, background: "#000" }} />
                 <div style={{ display: "flex", gap: 8, alignItems: "center", marginTop: 4 }}>
                   <small className="bx-muted"><FileVideo size={11} /> {asset.fileName ?? "Uploaded video"} {size(asset.sizeBytes)}</small>
-                  {detail.data!.canManage && (
+                  {detail.data!.canEdit && (
                     <button className="bx-link" style={{ fontSize: 11 }} onClick={() => removeAsset.mutate({ id: asset.id })}>Remove</button>
                   )}
                 </div>
@@ -448,7 +628,7 @@ export default function Research() {
                       <a href={asset.url ?? "#"} target="_blank" rel="noreferrer" className="bx-link" style={{ fontSize: 12, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                         {asset.url}
                       </a>
-                      {detail.data!.canManage && (
+                      {detail.data!.canEdit && (
                         <button className="bx-link" style={{ fontSize: 11, marginLeft: "auto" }} onClick={() => removeAsset.mutate({ id: asset.id })}>Remove</button>
                       )}
                     </div>
@@ -500,6 +680,238 @@ export default function Research() {
           <Field label="Research notes">
             <Textarea rows={10} value={editing.body} maxLength={60000} onChange={event => setEditing({ ...editing, body: event.target.value })} />
           </Field>
+        </Modal>
+      )}
+
+      {requestFor && (
+        <Modal
+          title="Request permission to edit"
+          subtitle={`“${requestFor.title}” belongs to its author, so only they can let you change it.`}
+          onClose={() => setRequestFor(null)}
+          footer={
+            <>
+              <Button onClick={() => setRequestFor(null)}>Cancel</Button>
+              <Button
+                variant="primary"
+                icon={<Lock size={13} />}
+                loading={requestEdit.isPending}
+                onClick={() => requestEdit.mutate({ postId: requestFor.id, message: requestNote.trim() || undefined })}
+              >
+                Send request
+              </Button>
+            </>
+          }
+        >
+          <Field label="Why do you need to edit it?" hint="Optional. A specific note gets answered faster.">
+            <Textarea
+              rows={4}
+              maxLength={500}
+              value={requestNote}
+              onChange={event => setRequestNote(event.target.value)}
+              placeholder="I want to add the pricing we agreed today, and fix the supplier link…"
+            />
+          </Field>
+          <p className="bx-muted" style={{ marginBottom: 0 }}>
+            The author gets a notification and can approve or decline. Until they do, the entry stays read-only for you.
+          </p>
+        </Modal>
+      )}
+
+      {requestsOpen && (
+        <Modal
+          title="Edit requests"
+          subtitle="Colleagues asking for the pen on your research — and the ones you are waiting on."
+          onClose={() => setRequestsOpen(false)}
+          wide
+          footer={<Button variant="primary" onClick={() => setRequestsOpen(false)}>Done</Button>}
+        >
+          <div className="bx-permission-note">
+            <Lock size={14} />
+            <div>
+              <b>Only the author edits their research</b>
+              <p>Approving lets a colleague edit that entry and its media until you withdraw it from the entry itself.</p>
+            </div>
+          </div>
+
+          {incoming.length === 0 ? (
+            <Empty
+              icon={<Lock size={18} />}
+              title="No requests waiting"
+              description="When a colleague asks to edit your research, it lands here."
+            />
+          ) : (
+            <div className="bx-ask-list">
+              {incoming.map(ask => (
+                <div key={ask.id} className="bx-ask">
+                  <div>
+                    <b>{ask.requesterName} · {ask.postTitle}</b>
+                    {ask.message && <p>“{ask.message}”</p>}
+                    <small className="bx-muted">{when(ask.createdAt)}</small>
+                  </div>
+                  <div className="bx-ask-actions">
+                    <Button size="sm" variant="ghost" onClick={() => setOpenId(ask.postId)}>Open entry</Button>
+                    <Button size="sm" variant="ghost" loading={decideRequest.isPending} onClick={() => decideRequest.mutate({ id: ask.id, status: "declined" })}>Decline</Button>
+                    <Button size="sm" variant="primary" icon={<Check size={12} />} loading={decideRequest.isPending} onClick={() => decideRequest.mutate({ id: ask.id, status: "approved" })}>Approve</Button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {outgoing.length > 0 && (
+            <div className="bx-merge-list">
+              <b>You asked for</b>
+              {outgoing.map(ask => (
+                <div key={ask.id} className="bx-merge-row" style={{ cursor: "default" }}>
+                  <span>{ask.postTitle}<small><Clock size={11} /> {ask.status} · {when(ask.createdAt)}</small></span>
+                  <Badge tone={ask.status === "approved" ? "green" : ask.status === "declined" ? "red" : "amber"}>{ask.status}</Badge>
+                </div>
+              ))}
+            </div>
+          )}
+        </Modal>
+      )}
+
+      {mergeOpen && (
+        <Modal
+          title="Merge research"
+          subtitle="A merged copy appears as a diff file. Both originals stay exactly as their authors wrote them."
+          onClose={() => setMergeOpen(false)}
+          wide
+          footer={
+            <>
+              <Button onClick={() => setMergeOpen(false)}>Cancel</Button>
+              <Button
+                variant="primary"
+                icon={<GitMerge size={13} />}
+                loading={createMerge.isPending}
+                disabled={!mergeLeft || !mergeRight || mergeLeft === mergeRight}
+                onClick={() => createMerge.mutate({ leftId: mergeLeft as number, rightId: mergeRight as number })}
+              >
+                Create merged diff
+              </Button>
+            </>
+          }
+        >
+          <div className="bx-form-grid">
+            <Field label="First entry">
+              <Select value={mergeLeft ?? ""} onChange={event => setMergeLeft(Number(event.target.value) || null)}>
+                <option value="">Choose an entry…</option>
+                {posts.map(post => <option key={post.id} value={post.id}>{post.title} · {post.authorName}</option>)}
+              </Select>
+            </Field>
+            <Field label="Second entry">
+              <Select value={mergeRight ?? ""} onChange={event => setMergeRight(Number(event.target.value) || null)}>
+                <option value="">Choose an entry…</option>
+                {posts.map(post => <option key={post.id} value={post.id}>{post.title} · {post.authorName}</option>)}
+              </Select>
+            </Field>
+          </div>
+          <p className="bx-muted">
+            The merge only reads both entries: it writes a unified diff and asks the AI editor for one combined summary. Nothing is copied over the originals.
+          </p>
+
+          {(merges.data ?? []).length > 0 && (
+            <div className="bx-merge-list">
+              <b>Earlier merges</b>
+              {(merges.data ?? []).map(merge => (
+                <button
+                  key={merge.id}
+                  className="bx-merge-row"
+                  onClick={() => { setMergeOpen(false); setMergeId(merge.id); }}
+                >
+                  <span>
+                    {merge.title}
+                    <small>{merge.createdByName} · {when(merge.createdAt)}</small>
+                  </span>
+                  <Badge tone={merge.hasSummary ? "green" : "amber"}>{merge.hasSummary ? "Summarised" : "Diff only"}</Badge>
+                </button>
+              ))}
+            </div>
+          )}
+        </Modal>
+      )}
+
+      {mergeId !== null && (
+        <Modal
+          title={mergeDetail.data?.title ?? "Merged research"}
+          subtitle={
+            mergeDetail.data
+              ? `${mergeDetail.data.createdByName} · ${when(mergeDetail.data.createdAt)} · ${mergeDetail.data.stats.added} added, ${mergeDetail.data.stats.removed} removed`
+              : "Reading the merged copy"
+          }
+          onClose={() => setMergeId(null)}
+          wide
+          footer={
+            <>
+              <Button icon={<Download size={13} />} disabled={!mergeDetail.data} onClick={downloadDiff}>
+                Download .diff
+              </Button>
+              <Button
+                icon={<Sparkles size={13} />}
+                loading={summarise.isPending}
+                onClick={() => summarise.mutate({ id: mergeId })}
+              >
+                {mergeDetail.data?.summary ? "Rewrite summary" : "AI summary"}
+              </Button>
+              <Button variant="primary" onClick={() => setMergeId(null)}>Close</Button>
+            </>
+          }
+        >
+          {mergeDetail.isLoading ? (
+            <Loading label="Reading the merged copy" />
+          ) : !mergeDetail.data ? (
+            <Empty icon={<GitMerge size={18} />} title="Merge unavailable" description="That merged copy could not be read." />
+          ) : (
+            <>
+              <div className="bx-permission-note">
+                <GitMerge size={14} />
+                <div>
+                  <b>Merged copy, not a rewrite</b>
+                  <p>Both originals are untouched. This record holds the diff file and the editor's summary only.</p>
+                </div>
+              </div>
+
+              <div className="bx-summary-panel">
+                <div className="bx-summary-head">
+                  <b><Sparkles size={13} /> AI merged summary</b>
+                  {mergeDetail.data.summaryModel && <small>{mergeDetail.data.summaryModel}</small>}
+                </div>
+                {summarise.isPending ? (
+                  <div className="bx-loading" style={{ padding: "20px 0" }}>
+                    <Loader2 size={15} className="bx-spin" /> Reading both entries…
+                  </div>
+                ) : mergeDetail.data.summary ? (
+                  <pre className="bx-summary-text">{mergeDetail.data.summary}</pre>
+                ) : (
+                  <p className="bx-muted">
+                    No summary yet. The AI editor reads both entries and writes the single best version of the two.
+                  </p>
+                )}
+              </div>
+
+              <div className="bx-diff-head">
+                <b>Diff file</b>
+                <small>{mergeDetail.data.stats.hunks} hunks · +{mergeDetail.data.stats.added} / −{mergeDetail.data.stats.removed}</small>
+              </div>
+              <pre className="bx-diff">
+                {mergeDetail.data.diff.split("\n").map((line, index) => (
+                  <div
+                    key={index}
+                    className={cls(
+                      "bx-diff-line",
+                      line.startsWith("@@") && "hunk",
+                      line.startsWith("+") && !line.startsWith("+++") && "add",
+                      line.startsWith("-") && !line.startsWith("---") && "remove",
+                      line.startsWith("#") && "meta"
+                    )}
+                  >
+                    {line || " "}
+                  </div>
+                ))}
+              </pre>
+            </>
+          )}
         </Modal>
       )}
     </>
