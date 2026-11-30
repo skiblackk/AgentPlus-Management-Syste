@@ -35,7 +35,8 @@ export default function Finance() {
   const presetProject = params.get("project") ?? "";
 
   const utils = trpc.useUtils();
-  const [preset, setPreset] = useState("month");
+  // Opens on the year rather than the month: on the first day of a month a month view is empty.
+  const [preset, setPreset] = useState("year");
   const [custom, setCustom] = useState<{ from: string; to: string } | null>(null);
   const range = custom ?? presetRange(preset);
   const [kind, setKind] = useState<"" | Kind>("");
