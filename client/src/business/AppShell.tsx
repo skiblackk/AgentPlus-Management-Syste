@@ -170,6 +170,19 @@ export default function AppShell({ children }: { children: ReactNode }) {
 
   const unread = notifications.data?.unread ?? 0;
 
+  /* Messages raise their own inbox rows only for the person they are addressed to, so the sidebar
+     link counts unread messages from the same poll the Messages page uses. */
+  const messagesOverview = trpc.messages.overview.useQuery(undefined, {
+    enabled: Boolean(permissions?.messages),
+    refetchInterval: 30000,
+    refetchIntervalInBackground: true,
+    retry: false,
+  });
+  const unreadMessages = messagesOverview.data
+    ? messagesOverview.data.broadcast.unread +
+      messagesOverview.data.contacts.reduce((total, contact) => total + contact.unread, 0)
+    : 0;
+
   const meId = session.data?.user.id ?? null;
   const [alertsOn, setAlertsOn] = useState(false);
   const [alertState, setAlertState] = useState<NotificationPermission | "unsupported">(() => alertPermission());
@@ -312,6 +325,14 @@ export default function AppShell({ children }: { children: ReactNode }) {
                   <Link key={item.href} href={item.href} className={cls("bx-nav-item", active && "active")}>
                     {item.icon}
                     <span>{item.label}</span>
+                    {item.href === "/messages" && unreadMessages > 0 && (
+                      <span
+                        className="bx-nav-count hot"
+                        title={`${unreadMessages} unread message${unreadMessages === 1 ? "" : "s"}`}
+                      >
+                        {unreadMessages > 9 ? "9+" : unreadMessages}
+                      </span>
+                    )}
                   </Link>
                 );
               })}

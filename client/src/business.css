@@ -136,8 +136,12 @@
   display: grid; place-items: center; background: var(--bx-slate-soft);
   color: var(--bx-muted); font-size: 10px; font-weight: 600;
 }
+/* The label span stretches to push trailing content right; the count keeps its own width. */
+.bx-nav-item .bx-nav-count { flex: 0 0 auto; }
+.bx-nav-count.hot,
+.bx-nav-item.active .bx-nav-count.hot { background: var(--bx-brand); color: #fff; }
 .bx-nav-item.active .bx-nav-count { background: #fff; color: var(--bx-brand-ink); }
-.dark .bx-nav-item.active .bx-nav-count { background: #3a2822; }
+.dark .bx-nav-item.active .bx-nav-count:not(.hot) { background: #3a2822; }
 
 .bx-sidebar-foot { border-top: 1px solid var(--bx-line); padding-top: 10px; margin-top: 8px; }
 .bx-side-user { display: flex; align-items: center; gap: 9px; padding: 4px 4px; }
