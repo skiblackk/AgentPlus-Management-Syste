@@ -427,6 +427,8 @@ export const businessNotifications = mysqlTable("businessNotifications", {
   workspaceId: int("workspaceId").notNull(),
   /** Who caused the event, so a person is never alerted on their laptop about their own action. */
   actorUserId: int("actorUserId"),
+  /** Set for a private event such as a direct message: only this member sees the row. Null reaches the workspace. */
+  recipientUserId: int("recipientUserId"),
   kind: varchar("kind", { length: 40 }).notNull(),
   title: varchar("title", { length: 200 }).notNull(),
   body: varchar("body", { length: 500 }).notNull().default(""),

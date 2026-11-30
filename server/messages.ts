@@ -4,7 +4,7 @@ import { z } from "zod";
 import { teamMessageReads, teamMessages, users, workspaceMembers } from "../drizzle/schema";
 import { protectedProcedure, router } from "./_core/trpc";
 import type { TrpcContext } from "./_core/context";
-import { actor, audit } from "./business";
+import { actor, audit, notify } from "./business";
 import { effectiveAccess, has } from "./access";
 
 /* ------------------------------------------------------------------ */
@@ -258,9 +258,24 @@ export const messagesRouter = router({
         body: input.body,
       });
 
+      /* The inbox and the laptop alerts are both fed by notifications, so a message that raised
+         none reached nobody until they happened to open Messages. A direct message is addressed to
+         one member; a broadcast to the whole workspace (the sender is skipped by the alert hook). */
+      const [sender] = await db.select({ name: users.name }).from(users).where(eq(users.id, userId)).limit(1);
+      const senderName = sender?.name?.trim() || "a teammate";
+      const preview = input.body.replace(/\s+/g, " ").trim().slice(0, 140);
+
       if (broadcast) {
         await audit(db, workspace.id, userId, "messages.broadcast", "message", inserted.insertId, {
           chars: input.body.length,
+        });
+        await notify(db, workspace.id, "message", `Team broadcast from ${senderName}`, preview, "/messages", {
+          actorUserId: userId,
+        });
+      } else {
+        await notify(db, workspace.id, "message", `Message from ${senderName}`, preview, "/messages", {
+          actorUserId: userId,
+          recipientUserId: input.recipientUserId ?? null,
         });
       }
 

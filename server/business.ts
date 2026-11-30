@@ -1,5 +1,5 @@
 import { TRPCError } from "@trpc/server";
-import { and, asc, desc, eq, gte, inArray, like, lte, or } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, isNull, like, lte, or } from "drizzle-orm";
 import { z } from "zod";
 import {
   EXPENSE_CATEGORIES,
@@ -382,16 +382,22 @@ export async function notify(
   title: string,
   body: string,
   link?: string,
-  options: { actorUserId?: number | null } = {}
+  options: { actorUserId?: number | null; recipientUserId?: number | null } = {}
 ) {
   await db.insert(businessNotifications).values({
     workspaceId,
     actorUserId: options.actorUserId ?? null,
+    recipientUserId: options.recipientUserId ?? null,
     kind,
     title: title.slice(0, 200),
     body: body.slice(0, 500),
     link,
   });
+}
+
+/** Rows a member may see: workspace-wide events plus the private ones addressed to them. */
+function visibleTo(userId: number) {
+  return or(isNull(businessNotifications.recipientUserId), eq(businessNotifications.recipientUserId, userId));
 }
 
 export async function audit(
@@ -2268,29 +2274,35 @@ export const businessRouter = router({
   /* ---------------- notifications ---------------- */
   notifications: router({
     list: protectedProcedure.query(async ({ ctx }) => {
-      const { db, workspace } = await actor(ctx);
+      const { db, workspace, userId } = await actor(ctx);
       const rows = await db
         .select()
         .from(businessNotifications)
-        .where(eq(businessNotifications.workspaceId, workspace.id))
+        .where(and(eq(businessNotifications.workspaceId, workspace.id), visibleTo(userId)))
         .orderBy(desc(businessNotifications.id))
         .limit(40);
       return { rows, unread: rows.filter(row => !row.readAt).length };
     }),
     markRead: protectedProcedure.input(z.object({ id: intId })).mutation(async ({ ctx, input }) => {
-      const { db, workspace } = await actor(ctx);
+      const { db, workspace, userId } = await actor(ctx);
       await db
         .update(businessNotifications)
         .set({ readAt: new Date() })
-        .where(and(eq(businessNotifications.id, input.id), eq(businessNotifications.workspaceId, workspace.id)));
+        .where(
+          and(
+            eq(businessNotifications.id, input.id),
+            eq(businessNotifications.workspaceId, workspace.id),
+            visibleTo(userId)
+          )
+        );
       return { ok: true };
     }),
     markAllRead: protectedProcedure.mutation(async ({ ctx }) => {
-      const { db, workspace } = await actor(ctx);
+      const { db, workspace, userId } = await actor(ctx);
       await db
         .update(businessNotifications)
         .set({ readAt: new Date() })
-        .where(eq(businessNotifications.workspaceId, workspace.id));
+        .where(and(eq(businessNotifications.workspaceId, workspace.id), visibleTo(userId)));
       return { ok: true };
     }),
   }),

@@ -85,6 +85,13 @@
       "when": 1795946000000,
       "tag": "0011_project_monitor",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "5",
+      "when": 1795947000000,
+      "tag": "0012_message_notifications",
+      "breakpoints": true
     }
   ]
 }

@@ -2,11 +2,43 @@ import { useEffect, useRef, useState } from "react";
 import { Megaphone, MessagesSquare, Send } from "lucide-react";
 import { toast } from "sonner";
 import { trpc } from "@/lib/trpc";
+import { useAuth } from "@/_core/hooks/useAuth";
 import { initials, relativeTime } from "../format";
 import { Badge, Card, Empty, Loading, PageHeader, Textarea, cls } from "../ui";
 
+/**
+ * Half-written messages are kept per conversation in this browser, so navigating away, refreshing
+ * or closing the tab does not throw away what was typed. The key carries the member id so two
+ * people sharing a laptop never see each other's drafts.
+ */
+const DRAFT_PREFIX = "agentplus.messageDraft";
+
+const draftKey = (userId: number, conversation: number | null): string =>
+  `${DRAFT_PREFIX}.${userId}.${conversation ?? "broadcast"}`;
+
+function readDraft(userId: number | null, conversation: number | null): string {
+  if (!userId) return "";
+  try {
+    return localStorage.getItem(draftKey(userId, conversation)) ?? "";
+  } catch {
+    return "";
+  }
+}
+
+function writeDraft(userId: number | null, conversation: number | null, text: string): void {
+  if (!userId) return;
+  try {
+    if (text) localStorage.setItem(draftKey(userId, conversation), text);
+    else localStorage.removeItem(draftKey(userId, conversation));
+  } catch {
+    // A private window without storage simply keeps the draft for this page visit.
+  }
+}
+
 export default function Messages() {
   const utils = trpc.useUtils();
+  const auth = useAuth();
+  const meId = auth.user?.id ?? null;
   const overview = trpc.messages.overview.useQuery(undefined, { refetchInterval: 30000 });
   /** null means the team broadcast channel. */
   const [active, setActive] = useState<number | null>(null);
@@ -17,6 +49,7 @@ export default function Messages() {
   const send = trpc.messages.send.useMutation({
     onSuccess: async () => {
       setBody("");
+      writeDraft(meId, active, "");
       await Promise.all([utils.messages.thread.invalidate(), utils.messages.overview.invalidate()]);
     },
     onError: error => toast.error(error.message),
@@ -38,7 +71,10 @@ export default function Messages() {
     if (log.current) log.current.scrollTop = log.current.scrollHeight;
   }, [messages.length, active]);
 
-  useEffect(() => setBody(""), [active]);
+  // Switching conversation loads that conversation's draft instead of clearing what was typed.
+  useEffect(() => {
+    setBody(readDraft(meId, active));
+  }, [active, meId]);
 
   if (overview.isLoading) return <Loading label="Loading messages" />;
   if (overview.error) {
@@ -141,6 +177,7 @@ export default function Messages() {
           )}
 
           {thread.data?.canPost ? (
+            <>
             <form
               className="bx-chat-form"
               onSubmit={event => {
@@ -155,7 +192,10 @@ export default function Messages() {
                 rows={2}
                 maxLength={4000}
                 placeholder={active ? "Write a private message…" : "Broadcast to the whole team…"}
-                onChange={event => setBody(event.target.value)}
+                onChange={event => {
+                  setBody(event.target.value);
+                  writeDraft(meId, active, event.target.value);
+                }}
                 onKeyDown={event => {
                   if (event.key === "Enter" && !event.shiftKey) {
                     event.preventDefault();
@@ -172,6 +212,12 @@ export default function Messages() {
                 <Send size={16} />
               </button>
             </form>
+              {body.trim().length > 0 && (
+                <small className="bx-muted" style={{ display: "block", padding: "0 16px 10px" }}>
+                  Draft saved on this device — it will still be here when you come back.
+                </small>
+              )}
+            </>
           ) : (
             <div className="bx-chat-form">
               <small className="bx-muted">
