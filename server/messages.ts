@@ -1,10 +1,16 @@
 import { TRPCError } from "@trpc/server";
-import { and, asc, desc, eq, inArray, or } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, or, type SQL } from "drizzle-orm";
 import { z } from "zod";
-import { teamMessageReads, teamMessages, users, workspaceMembers } from "../drizzle/schema";
+import {
+  businessNotifications,
+  teamMessageReads,
+  teamMessages,
+  users,
+  workspaceMembers,
+} from "../drizzle/schema";
 import { protectedProcedure, router } from "./_core/trpc";
 import type { TrpcContext } from "./_core/context";
-import { actor, audit, notify } from "./business";
+import { actor, audit, notify, visibleTo } from "./business";
 import { effectiveAccess, has } from "./access";
 
 /* ------------------------------------------------------------------ */
@@ -306,6 +312,37 @@ export const messagesRouter = router({
         .insert(teamMessageReads)
         .values(readable.map(row => ({ workspaceId: workspace.id, messageId: row.id, userId })))
         .onDuplicateKeyUpdate({ set: { readAt: new Date() } });
+
+      /* Reading a conversation also reads the bell rows that announced it, otherwise the badge
+         keeps counting messages the person has already seen. Only the notifications this member
+         may see are cleared, and only for the conversations just opened. */
+      const scopes: SQL[] = [];
+      if (readable.some(row => row.kind === "broadcast")) {
+        scopes.push(isNull(businessNotifications.recipientUserId)!);
+      }
+      const senders = [...new Set(readable.filter(row => row.kind === "direct").map(row => row.senderUserId))];
+      if (senders.length > 0) {
+        scopes.push(
+          and(
+            eq(businessNotifications.recipientUserId, userId),
+            inArray(businessNotifications.actorUserId, senders)
+          )!
+        );
+      }
+      if (scopes.length > 0) {
+        await db
+          .update(businessNotifications)
+          .set({ readAt: new Date() })
+          .where(
+            and(
+              eq(businessNotifications.workspaceId, workspace.id),
+              eq(businessNotifications.kind, "message"),
+              isNull(businessNotifications.readAt),
+              visibleTo(userId),
+              or(...scopes)
+            )
+          );
+      }
 
       return { ok: true };
     }),

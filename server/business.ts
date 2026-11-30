@@ -396,7 +396,7 @@ export async function notify(
 }
 
 /** Rows a member may see: workspace-wide events plus the private ones addressed to them. */
-function visibleTo(userId: number) {
+export function visibleTo(userId: number) {
   return or(isNull(businessNotifications.recipientUserId), eq(businessNotifications.recipientUserId, userId));
 }
 

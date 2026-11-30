@@ -55,7 +55,9 @@ export default function Messages() {
     onError: error => toast.error(error.message),
   });
   const markRead = trpc.messages.markRead.useMutation({
-    onSuccess: () => void utils.messages.overview.invalidate(),
+    // Reading the thread also reads its bell rows on the server, so refresh both counters.
+    onSuccess: () =>
+      void Promise.all([utils.messages.overview.invalidate(), utils.business.notifications.list.invalidate()]),
   });
 
   const messages = thread.data?.messages ?? [];
