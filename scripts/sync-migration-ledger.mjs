@@ -55,7 +55,18 @@ const entries = [...journal.entries].sort((a, b) => a.idx - b.idx).map(entry => 
   };
 });
 
-const connection = await mysql.createConnection(url);
+// TiDB Cloud rejects unencrypted connections, while a local MariaDB usually has
+// no certificate to negotiate, so TLS is used for anything off the loopback.
+const target = new URL(url.replace(/^mysql:\/\//, "http://"));
+const isLoopback = ["localhost", "127.0.0.1", "::1"].includes(target.hostname);
+const connection = await mysql.createConnection({
+  host: target.hostname,
+  port: Number(target.port || 3306),
+  user: decodeURIComponent(target.username),
+  password: decodeURIComponent(target.password),
+  database: target.pathname.slice(1) || undefined,
+  ...(isLoopback ? {} : { ssl: { minVersion: "TLSv1.2" } }),
+});
 try {
   const [[ledger]] = await connection.query(
     "select count(*) as found from information_schema.tables where table_schema = database() and table_name = '__drizzle_migrations'"
