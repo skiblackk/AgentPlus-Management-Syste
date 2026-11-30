@@ -213,7 +213,7 @@ async function seedStarters(actorState: Actor) {
 }
 
 /** True when MySQL rejected a query because the monitor tables have not been migrated yet. */
-export function isMissingMonitorTable(error: unknown): boolean {
+function isMissingMonitorTable(error: unknown): boolean {
   const seen = new Set<unknown>();
   let current = error as { code?: unknown; message?: unknown; cause?: unknown } | undefined;
   while (current && typeof current === "object" && !seen.has(current)) {

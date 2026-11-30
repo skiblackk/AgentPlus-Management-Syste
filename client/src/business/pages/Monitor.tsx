@@ -68,7 +68,7 @@ export default function Monitor() {
   // Probe once when the page opens, then only when the person asks for it.
   const probed = useRef(false);
   useEffect(() => {
-    if (!overview.data || overview.data.setupRequired || probed.current || overview.data.monitors.length === 0) return;
+    if (!overview.data || probed.current || overview.data.monitors.length === 0) return;
     probed.current = true;
     check.mutate({});
   }, [overview.data]);
@@ -115,7 +115,7 @@ export default function Monitor() {
     );
   }
 
-  // The monitor tables exist locally but not yet on the database this deployment talks to.
+  // This build is talking to a database the monitor migration has not reached yet.
   if (overview.data?.setupRequired) {
     return (
       <Empty
