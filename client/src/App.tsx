@@ -16,6 +16,7 @@ import Finance from "./business/pages/Finance";
 import People from "./business/pages/People";
 import ProjectDetail from "./business/pages/ProjectDetail";
 import Projects from "./business/pages/Projects";
+import Monitor from "./business/pages/Monitor";
 import Reports from "./business/pages/Reports";
 import Research from "./business/pages/Research";
 import Messages from "./business/pages/Messages";
@@ -42,6 +43,7 @@ function Router() {
       <Route path="/clients/:id"><Shell><ClientDetail /></Shell></Route>
       <Route path="/projects"><Shell><Projects /></Shell></Route>
       <Route path="/projects/:id"><Shell><ProjectDetail /></Shell></Route>
+      <Route path="/monitor"><Shell><Monitor /></Shell></Route>
       <Route path="/finance"><Shell><Finance /></Shell></Route>
       <Route path="/documents"><Shell><Documents /></Shell></Route>
       <Route path="/invoices"><Redirect to="/documents" /></Route>

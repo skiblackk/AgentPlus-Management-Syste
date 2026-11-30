@@ -624,3 +624,43 @@ export const teamMessageReads = mysqlTable("teamMessageReads", {
 
 export type TeamMessage = typeof teamMessages.$inferSelect;
 export type TeamMessageRead = typeof teamMessageReads.$inferSelect;
+
+/** The company's own live projects, as tracked by the project monitor. */
+export const MONITOR_ENVIRONMENTS = ["production", "staging", "preview"] as const;
+
+export const projectMonitors = mysqlTable("projectMonitors", {
+  id: int("id").autoincrement().primaryKey(),
+  workspaceId: int("workspaceId").notNull(),
+  name: varchar("name", { length: 160 }).notNull(),
+  url: varchar("url", { length: 2048 }).notNull(),
+  description: varchar("description", { length: 500 }).notNull().default(""),
+  environment: mysqlEnum("environment", MONITOR_ENVIRONMENTS).notNull().default("production"),
+  /** Repository that ships the site, when it has one (`owner/name`). */
+  repo: varchar("repo", { length: 160 }),
+  active: boolean("active").notNull().default(true),
+  sortOrder: int("sortOrder").notNull().default(0),
+  createdBy: int("createdBy"),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+}, table => ({
+  workspaceIndex: index("project_monitors_workspace_idx").on(table.workspaceId, table.sortOrder),
+  urlIndex: index("project_monitors_url_idx").on(table.workspaceId, table.url),
+}));
+
+/** One probe of one monitored site. Kept short: only the newest checks per site are retained. */
+export const projectMonitorChecks = mysqlTable("projectMonitorChecks", {
+  id: int("id").autoincrement().primaryKey(),
+  workspaceId: int("workspaceId").notNull(),
+  monitorId: int("monitorId").notNull(),
+  ok: boolean("ok").notNull(),
+  statusCode: int("statusCode").notNull().default(0),
+  latencyMs: int("latencyMs").notNull().default(0),
+  detail: varchar("detail", { length: 200 }).notNull().default(""),
+  checkedAt: timestamp("checkedAt").defaultNow().notNull(),
+}, table => ({
+  monitorIndex: index("project_monitor_checks_monitor_idx").on(table.monitorId, table.id),
+  workspaceIndex: index("project_monitor_checks_workspace_idx").on(table.workspaceId, table.checkedAt),
+}));
+
+export type ProjectMonitor = typeof projectMonitors.$inferSelect;
+export type ProjectMonitorCheck = typeof projectMonitorChecks.$inferSelect;

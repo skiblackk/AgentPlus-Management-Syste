@@ -1,6 +1,7 @@
 import { useDeferredValue, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, Redirect, useLocation } from "wouter";
 import {
+  Activity,
   Bell,
   BookOpen,
   Building2,
@@ -45,7 +46,7 @@ import {
 import { initials, relativeTime } from "./format";
 import { Badge, Button, Input, Modal, StatusBadge, cls } from "./ui";
 
-type NavPermission = "dashboard" | "work" | "people" | "research" | "messages" | "assistant" | "finance" | "crm" | "projects" | "catalog" | "team";
+type NavPermission = "dashboard" | "work" | "people" | "research" | "messages" | "assistant" | "finance" | "crm" | "projects" | "monitor" | "catalog" | "team";
 
 const NAV: { label: string; items: { href: string; label: string; icon: ReactNode; permission?: NavPermission }[] }[] = [
   {
@@ -73,6 +74,7 @@ const NAV: { label: string; items: { href: string; label: string; icon: ReactNod
       { href: "/documents", label: "Invoices & quotes", icon: <FileText size={16} />, permission: "finance" },
       { href: "/services", label: "Services", icon: <Package size={16} /> },
       { href: "/reports", label: "Reports", icon: <Receipt size={16} />, permission: "finance" },
+      { href: "/monitor", label: "Project monitor", icon: <Activity size={16} />, permission: "monitor" },
       { href: "/team", label: "Team", icon: <UsersRound size={16} />, permission: "team" },
       { href: "/integrations", label: "Integrations", icon: <Cable size={16} />, permission: "team" },
       { href: "/admin", label: "Control room", icon: <ShieldCheck size={16} />, permission: "team" },

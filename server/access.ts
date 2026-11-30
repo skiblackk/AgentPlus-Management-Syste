@@ -19,6 +19,7 @@ export type ModuleKey =
   | "finance"
   | "crm"
   | "projects"
+  | "monitor"
   | "catalog"
   | "team";
 
@@ -41,6 +42,7 @@ export const MODULES: readonly {
   { key: "finance", label: "Finance, invoices & reports", description: "Revenue, expenses, invoices, quotes and reports.", roles: ["owner", "admin", "finance"] },
   { key: "crm", label: "Clients", description: "Client records, contacts and history.", roles: ["owner", "admin", "finance", "project_manager"] },
   { key: "projects", label: "Projects", description: "Project delivery, assignments and status.", roles: ["owner", "admin", "project_manager", "finance"] },
+  { key: "monitor", label: "Project monitor", description: "Live status of the company's deployed sites.", roles: EVERYONE },
   { key: "catalog", label: "Services", description: "Published service catalogue and pricing.", roles: ["owner", "admin", "finance", "project_manager"] },
   { key: "team", label: "Team & control room", description: "Team roles, integrations and the admin control room.", roles: ["owner", "admin"] },
 ];

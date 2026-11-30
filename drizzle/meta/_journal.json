@@ -78,6 +78,13 @@
       "when": 1795945000000,
       "tag": "0010_research_collaboration",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "5",
+      "when": 1795946000000,
+      "tag": "0011_project_monitor",
+      "breakpoints": true
     }
   ]
 }
