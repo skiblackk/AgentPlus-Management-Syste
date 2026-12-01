@@ -11,7 +11,6 @@ export type AppRole = "owner" | "admin" | "finance" | "project_manager" | "staff
 
 export type ModuleKey =
   | "dashboard"
-  | "work"
   | "people"
   | "research"
   | "messages"
@@ -21,7 +20,10 @@ export type ModuleKey =
   | "projects"
   | "monitor"
   | "catalog"
-  | "team";
+  | "team"
+  | "employees"
+  | "departments"
+  | "tasks";
 
 export type Access = Record<ModuleKey, boolean>;
 
@@ -34,7 +36,6 @@ export const MODULES: readonly {
   roles: readonly AppRole[];
 }[] = [
   { key: "dashboard", label: "Overview", description: "Workspace dashboard and activity feed.", roles: EVERYONE },
-  { key: "work", label: "Work log", description: "Boards, tasks and project work items.", roles: EVERYONE },
   { key: "people", label: "People", description: "Own attendance and leave. Managers see the team.", roles: EVERYONE },
   { key: "research", label: "Research library", description: "Team research notes, images, video and links.", roles: EVERYONE },
   { key: "messages", label: "Team messages", description: "Private messages between members and owner/admin broadcasts.", roles: EVERYONE },
@@ -45,6 +46,9 @@ export const MODULES: readonly {
   { key: "monitor", label: "Project monitor", description: "Live status of the company's deployed sites.", roles: EVERYONE },
   { key: "catalog", label: "Services", description: "Published service catalogue and pricing.", roles: ["owner", "admin", "finance", "project_manager"] },
   { key: "team", label: "Team & control room", description: "Team roles, integrations and the admin control room.", roles: ["owner", "admin"] },
+  { key: "employees", label: "Employees", description: "Employee directory, profiles and confidential records.", roles: ["owner", "admin", "project_manager"] },
+  { key: "departments", label: "Departments", description: "Department setup, managers and member lists.", roles: ["owner", "admin", "project_manager"] },
+  { key: "tasks", label: "Tasks", description: "Task assignment, progress and review.", roles: EVERYONE },
 ];
 
 export const MODULE_KEYS = MODULES.map(module => module.key);

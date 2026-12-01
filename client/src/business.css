@@ -1102,14 +1102,8 @@
 @media(max-width:420px){.bx-integration-roadmap{grid-template-columns:1fr}.bx-integration-count{font-size:7px}.bx-integrations-hero h2{font-size:35px}}
 
 
-/* The daily workbench deserves the same product polish as the executive layer. */
-.bx-worklog-intro{display:flex;align-items:center;justify-content:space-between;gap:20px;margin:-3px 0 16px;padding:13px 16px;border:1px solid var(--bx-line);border-radius:13px;background:linear-gradient(100deg,color-mix(in srgb,var(--bx-brand-soft) 56%,var(--bx-panel)),var(--bx-panel));}
-.bx-worklog-intro>div:first-child{display:flex;align-items:center;gap:11px;min-width:0}.bx-worklog-intro>div:first-child>div{display:grid;gap:3px}.bx-worklog-intro b{font-size:11px}.bx-worklog-intro small{color:var(--bx-muted);font-size:10px;line-height:1.5}.bx-worklog-orbit{width:34px;height:34px;display:grid;place-items:center;border:1px solid color-mix(in srgb,var(--bx-brand) 30%,transparent);border-radius:11px;background:color-mix(in srgb,var(--bx-brand-soft) 70%,var(--bx-panel));color:var(--bx-brand);box-shadow:0 5px 13px color-mix(in srgb,var(--bx-brand) 12%,transparent)}.bx-worklog-board-switcher{display:grid;gap:4px;min-width:min(220px,35vw)}.bx-worklog-board-switcher label{color:var(--bx-faint);font-size:7px;font-weight:800;letter-spacing:1px}.bx-worklog-board-switcher select{height:30px;padding:0 26px 0 9px;border:1px solid var(--bx-line-strong);border-radius:8px;background:var(--bx-panel);color:var(--bx-ink);font:600 10px inherit}.bx-board-loading{min-height:220px;display:flex;align-items:center;justify-content:center;gap:10px;color:var(--bx-muted);border:1px dashed var(--bx-line-strong);border-radius:14px;background:var(--bx-panel)}
-@media(max-width:640px){.bx-worklog-intro{align-items:flex-start;flex-direction:column}.bx-worklog-board-switcher{width:100%;min-width:0}.bx-worklog-intro small{max-width:440px}}
 
 /* Personal work rhythm: concise, actionable, and grounded in assigned tasks. */
-.bx-focus-studio{display:grid;grid-template-columns:minmax(0,.82fr) minmax(0,1.18fr);gap:18px;align-items:stretch;margin:0 0 18px;padding:18px 20px;border:1px solid var(--bx-line);border-radius:17px;background:linear-gradient(115deg,var(--bx-panel),color-mix(in srgb,var(--bx-brand-soft) 28%,var(--bx-panel)));box-shadow:0 7px 22px #24180e08}.bx-focus-copy{padding:5px 4px}.bx-focus-kicker{display:flex;align-items:center;gap:8px;color:var(--bx-brand-ink);font-size:8px;font-weight:800;letter-spacing:1.25px}.bx-focus-kicker .bx-live-dot{width:6px;height:6px}.bx-focus-copy h2{margin:14px 0 7px;font-size:25px;line-height:1;letter-spacing:-1px}.bx-focus-copy p{max-width:360px;margin:0;color:var(--bx-muted);font-size:10px;line-height:1.65}.bx-focus-link{display:inline-flex;align-items:center;gap:5px;margin-top:14px;color:var(--bx-brand-ink);font-size:9px;font-weight:750;text-decoration:none}.bx-focus-link:hover{gap:8px}.bx-focus-panel{min-width:0;align-self:center;padding:13px 14px;border:1px solid var(--bx-line);border-radius:13px;background:var(--bx-panel);box-shadow:0 4px 15px #10101007}.bx-focus-panel-top{display:flex;align-items:center;justify-content:space-between;gap:10px;color:var(--bx-faint);font-size:7px;font-weight:800;letter-spacing:1px}.bx-focus-progress{height:4px;margin:8px 0 5px;border-radius:99px;background:var(--bx-line);overflow:hidden}.bx-focus-progress i{display:block;height:100%;border-radius:inherit;background:linear-gradient(90deg,#f29b4e,#e76518);transition:width .55s cubic-bezier(.2,.8,.2,1)}.bx-focus-list{display:grid}.bx-focus-row{display:flex;align-items:center;gap:9px;min-width:0;padding:8px 2px;border-top:1px solid color-mix(in srgb,var(--bx-line) 80%,transparent)}.bx-focus-status{width:8px;height:8px;flex:0 0 auto;border:1.5px solid #d99b42;border-radius:50%}.bx-focus-status.stuck{border-color:#d96156;background:#d961561a}.bx-focus-status.review{border-color:#678dbe;background:#678dbe20}.bx-focus-task{display:grid;gap:3px;min-width:0;flex:1}.bx-focus-task b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--bx-ink);font-size:9.5px}.bx-focus-task small{color:var(--bx-faint);font-size:8px}.bx-focus-ship{width:27px;height:27px;display:grid;place-items:center;flex:0 0 auto;border:1px solid var(--bx-line);border-radius:8px;background:var(--bx-panel-2);color:var(--bx-muted);transition:all .18s ease}.bx-focus-ship:hover{border-color:#78bd8d;background:#eff9f1;color:#267b45;transform:scale(1.05)}.bx-focus-clear{min-height:88px;display:grid;align-content:center;justify-items:center;gap:6px;text-align:center}.bx-focus-clear>span{color:var(--bx-brand);font-size:19px}.bx-focus-clear b{color:var(--bx-ink-2);font-size:10px}.bx-focus-clear small{color:var(--bx-faint);font-size:8.5px}.dark .bx-focus-panel{background:#191a1c}.dark .bx-focus-studio{background:linear-gradient(115deg,#171819,#211a15)}
-@media(max-width:760px){.bx-focus-studio{grid-template-columns:1fr;gap:12px;padding:15px}.bx-focus-copy h2{font-size:22px}.bx-focus-panel{width:100%}}
 
 /* ---------------- team messages ---------------- */
 .bx-msg-layout { display: grid; grid-template-columns: 300px minmax(0, 1fr); gap: 14px; align-items: start; }
@@ -1236,3 +1230,48 @@
 .bx-mon-strip span.bad { background: var(--bx-red); }
 
 .bx-mon-actions { display: inline-flex; align-items: center; gap: 2px; justify-content: flex-end; }
+
+/* Overview masthead: a ruled register, not a gradient dashboard card. */
+.bx-dev-hero {
+  min-height: 0; padding: 0; display: block; border-radius: 14px;
+  color: var(--bx-ink); background: var(--bx-panel);
+  border: 1px solid var(--bx-line); box-shadow: none;
+}
+.bx-dev-hero-grid, .bx-console-track { display: none; }
+.bx-dev-kicker { margin: 0; padding: 13px 22px; color: var(--bx-muted); font-size: 9px; font-weight: 700; letter-spacing: 1.4px; border-bottom: 1px solid var(--bx-line); }
+.bx-dev-kicker-date { color: var(--bx-faint); border-left-color: var(--bx-line-strong); font-weight: 500; }
+.bx-dev-hero-copy { padding: 26px 22px 24px; max-width: 720px; }
+.bx-dev-hero h1 { margin: 0 0 12px; color: var(--bx-ink); font-size: clamp(30px, 3.4vw, 44px); line-height: 1; letter-spacing: -1.8px; }
+.bx-dev-hero h1 em { color: var(--bx-brand); }
+.bx-dev-hero-copy > p { max-width: 520px; color: var(--bx-muted); }
+.bx-btn-orange { border-color: var(--bx-brand); background: var(--bx-brand); color: #fff; box-shadow: none; }
+.bx-btn-orange:hover { border-color: var(--bx-brand-ink); background: var(--bx-brand-ink); color: #fff; }
+.bx-btn-glass { background: transparent; border-color: var(--bx-line-strong); color: var(--bx-ink); }
+.bx-btn-glass:hover { background: var(--bx-panel-2); border-color: var(--bx-faint); color: var(--bx-ink); }
+.bx-dev-console {
+  position: static; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));
+  padding: 0; margin: 0; border: 0; border-top: 1px solid var(--bx-line);
+  border-radius: 0; background: transparent; box-shadow: none; backdrop-filter: none;
+}
+.bx-console-head, .bx-console-foot { display: none; }
+.bx-console-grid { display: contents; }
+.bx-console-grid > div { min-height: 0; padding: 14px 18px; border-top: 0; border-right: 1px solid var(--bx-line); }
+.bx-console-grid > div:last-child { border-right: 0; }
+.bx-console-grid > div > small { color: var(--bx-faint); }
+.bx-console-grid > div > b { margin-top: 6px; color: var(--bx-ink); font-size: 24px; letter-spacing: -1px; }
+.bx-console-grid > div > span { color: var(--bx-muted); }
+.bx-live-dot { box-shadow: none; border-radius: 1px; width: 6px; height: 6px; }
+.bx-stats { gap: 0; }
+.bx-stat { border-radius: 0; border-left: 0; box-shadow: none; }
+.bx-stat:first-child { border-left: 1px solid var(--bx-line); border-radius: 12px 0 0 12px; }
+.bx-stats > .bx-stat:last-child { border-radius: 0 12px 12px 0; }
+.bx-stat::after { display: none; }
+.bx-stat:hover { transform: none; border-color: var(--bx-line); box-shadow: none; }
+@media (max-width: 900px) { .bx-dev-console { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 680px) {
+  .bx-dev-hero { border-radius: 12px; }
+  .bx-dev-hero-copy { padding: 22px 18px 20px; }
+  .bx-dev-hero h1 { font-size: 32px; letter-spacing: -1.4px; }
+  .bx-console-grid > div:nth-child(even) { border-right: 0; }
+  .bx-stat, .bx-stats > .bx-stat:first-child, .bx-stats > .bx-stat:last-child { border-radius: 0; border-left: 1px solid var(--bx-line); }
+}

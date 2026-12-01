@@ -16,7 +16,7 @@ import {
   Play,
   Plus,
   Search,
-  Sparkles,
+  PenLine,
   Trash2,
   Upload,
   X,
@@ -493,7 +493,7 @@ export default function Research() {
           }
         >
           <div className="bx-permission-note">
-            {detail.data.isMine ? <Sparkles size={14} /> : <Lock size={14} />}
+            {detail.data.isMine ? <PenLine size={14} /> : <Lock size={14} />}
             <div>
               <b>{detail.data.isMine ? "This research is yours" : `Owned by ${detail.data.authorName}`}</b>
               <p>
@@ -848,11 +848,11 @@ export default function Research() {
                 Download .diff
               </Button>
               <Button
-                icon={<Sparkles size={13} />}
+                icon={<GitMerge size={13} />}
                 loading={summarise.isPending}
                 onClick={() => summarise.mutate({ id: mergeId })}
               >
-                {mergeDetail.data?.summary ? "Rewrite summary" : "AI summary"}
+                {mergeDetail.data?.summary ? "Rewrite summary" : "Draft summary"}
               </Button>
               <Button variant="primary" onClick={() => setMergeId(null)}>Close</Button>
             </>
@@ -874,7 +874,7 @@ export default function Research() {
 
               <div className="bx-summary-panel">
                 <div className="bx-summary-head">
-                  <b><Sparkles size={13} /> AI merged summary</b>
+                  <b><GitMerge size={13} /> Merged summary</b>
                   {mergeDetail.data.summaryModel && <small>{mergeDetail.data.summaryModel}</small>}
                 </div>
                 {summarise.isPending ? (

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { ArrowUp, Brain, Loader2, Sparkles } from "lucide-react";
+import { ArrowUp, Brain, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { trpc } from "@/lib/trpc";
 import { Button, Card, PageHeader } from "../ui";
@@ -152,7 +152,7 @@ export default function Assistant() {
           <div className="bx-chat" ref={scroller}>
             {messages.map((message, index) => (
               <div key={index} className={message.role === "user" ? "bx-msg user" : "bx-msg"}>
-                <span className="bx-msg-avatar">{message.role === "user" ? "You" : <Sparkles size={14} />}</span>
+                <span className="bx-msg-avatar">{message.role === "user" ? "You" : "AP"}</span>
                 <div className="bx-msg-body">
                   <p>{message.text}</p>
                   {message.reply?.data && message.reply.data.length > 0 && (
@@ -191,7 +191,7 @@ export default function Assistant() {
             ))}
             {ask.isPending && (
               <div className="bx-msg">
-                <span className="bx-msg-avatar"><Sparkles size={14} /></span>
+                <span className="bx-msg-avatar">AP</span>
                 <div className="bx-msg-body"><p className="bx-muted" style={{ display: "flex", gap: 6, alignItems: "center" }}><Loader2 size={13} className="bx-spin" /> Reading your records…</p></div>
               </div>
             )}

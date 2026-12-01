@@ -54,7 +54,7 @@ describe("module access", () => {
   it("gives an owner every module and a staff member the working set only", () => {
     expect(Object.values(defaultAccess("owner")).every(Boolean)).toBe(true);
     const staff = defaultAccess("staff");
-    expect(has(staff, "work")).toBe(true);
+    expect(has(staff, "people")).toBe(true);
     expect(has(staff, "research")).toBe(true);
     expect(has(staff, "finance")).toBe(false);
     expect(has(staff, "team")).toBe(false);

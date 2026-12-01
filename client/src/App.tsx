@@ -7,6 +7,10 @@ import { ThemeProvider } from "./contexts/ThemeContext";
 import Home from "./pages/Home";
 import AppShell from "./business/AppShell";
 import Admin from "./business/pages/Admin";
+import Departments from "./business/pages/Departments";
+import Employees from "./business/pages/Employees";
+import Tasks from "./business/pages/Tasks";
+import HRReports from "./business/pages/HRReports";
 import Assistant from "./business/pages/Assistant";
 import ClientDetail from "./business/pages/ClientDetail";
 import Clients from "./business/pages/Clients";
@@ -23,7 +27,6 @@ import Messages from "./business/pages/Messages";
 import Services from "./business/pages/Services";
 import Team from "./business/pages/Team";
 import Integrations from "./business/pages/Integrations";
-import WorkLog from "./business/pages/WorkLog";
 import "./business.css";
 
 function Shell({ children }: { children: React.ReactNode }) {
@@ -35,7 +38,6 @@ function Router() {
     <Switch>
       <Route path="/" component={Home} />
       <Route path="/dashboard"><Shell><Dashboard /></Shell></Route>
-      <Route path="/work"><Shell><WorkLog /></Shell></Route>
       <Route path="/people"><Shell><People /></Shell></Route>
       <Route path="/research"><Shell><Research /></Shell></Route>
       <Route path="/messages"><Shell><Messages /></Shell></Route>
@@ -44,6 +46,10 @@ function Router() {
       <Route path="/projects"><Shell><Projects /></Shell></Route>
       <Route path="/projects/:id"><Shell><ProjectDetail /></Shell></Route>
       <Route path="/monitor"><Shell><Monitor /></Shell></Route>
+      <Route path="/departments"><Shell><Departments /></Shell></Route>
+      <Route path="/employees"><Shell><Employees /></Shell></Route>
+      <Route path="/tasks"><Shell><Tasks /></Shell></Route>
+      <Route path="/hr-reports"><Shell><HRReports /></Shell></Route>
       <Route path="/finance"><Shell><Finance /></Shell></Route>
       <Route path="/documents"><Shell><Documents /></Shell></Route>
       <Route path="/invoices"><Redirect to="/documents" /></Route>

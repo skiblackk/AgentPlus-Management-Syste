@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { useLocation } from "wouter";
-import { Package, Pencil, Plus, Search, Sparkles, Trash2 } from "lucide-react";
+import { Package, Pencil, Plus, Search, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { trpc } from "@/lib/trpc";
 import { priceMoney } from "../format";
@@ -162,7 +162,7 @@ export default function Services() {
               {services.map(service => (
                 <article className="bx-svcard" key={service.id}>
                   <div className="bx-svcard-top">
-                    <span className="bx-service-icon"><Sparkles size={15} /></span>
+                    <span className="bx-service-icon"><Package size={15} /></span>
                     <div style={{ flex: 1 }}>
                       <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
                         <b>{service.name}</b>

@@ -21,7 +21,7 @@ import {
   workspaces,
 } from "../drizzle/schema";
 import { renderDocumentPdf } from "./documentsPdf";
-import { ensureWorkspace } from "./work";
+import { ensureWorkspace } from "./workspace";
 import { protectedProcedure, publicProcedure, router } from "./_core/trpc";
 import { ENV } from "./_core/env";
 import { sendNotification, setVapidDetails } from "web-push";

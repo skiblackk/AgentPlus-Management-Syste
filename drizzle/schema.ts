@@ -17,6 +17,9 @@ import {
  * Core user table backing auth flow.
  * Columns use camelCase to match both database fields and generated types.
  */
+const createdAt = () => timestamp("createdAt").defaultNow().notNull();
+const updatedAt = () => timestamp("updatedAt").defaultNow().onUpdateNow().notNull();
+
 export const users = mysqlTable("users", {
   id: int("id").autoincrement().primaryKey(),
   /** Stable session identity. Accounts use `acct_<random>`; unique per user. */
@@ -71,144 +74,101 @@ export const workspaceMembers = mysqlTable("workspaceMembers", {
   userIndex: index("workspace_members_user_idx").on(table.userId),
 }));
 
-export const workPeople = mysqlTable("workPeople", {
+export const departments = mysqlTable("departments", {
   id: int("id").autoincrement().primaryKey(),
   workspaceId: int("workspaceId").notNull(),
-  stableKey: varchar("stableKey", { length: 120 }),
-  name: varchar("name", { length: 160 }).notNull(),
-  role: varchar("role", { length: 160 }).notNull().default("Team member"),
-  userId: int("userId"),
-  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  name: varchar("name", { length: 120 }).notNull(),
+  managerUserId: int("managerUserId"),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
 }, table => ({
-  stablePersonUnique: uniqueIndex("work_people_workspace_stable_uq").on(table.workspaceId, table.stableKey),
-  workspaceIndex: index("work_people_workspace_idx").on(table.workspaceId),
-  ownerIdentityUnique: uniqueIndex("work_people_workspace_user_uq").on(table.workspaceId, table.userId),
+  nameUnique: uniqueIndex("departments_workspace_name_uq").on(table.workspaceId, table.name),
+  workspaceIndex: index("departments_workspace_idx").on(table.workspaceId),
 }));
 
-export const workBoards = mysqlTable("workBoards", {
+export type Department = typeof departments.$inferSelect;
+
+export const EMPLOYMENT_STATUSES = ["active", "inactive", "on_leave"] as const;
+
+export const employeeProfiles = mysqlTable("employeeProfiles", {
   id: int("id").autoincrement().primaryKey(),
   workspaceId: int("workspaceId").notNull(),
-  stableKey: varchar("stableKey", { length: 96 }),
-  name: varchar("name", { length: 200 }).notNull(),
-  completionEnabled: boolean("completionEnabled").notNull().default(true),
-  digestEnabled: boolean("digestEnabled").notNull().default(false),
-  digestTaskUid: varchar("digestTaskUid", { length: 160 }),
-  createdAt: timestamp("createdAt").defaultNow().notNull(),
-  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+  userId: int("userId").notNull(),
+  employeeCode: varchar("employeeCode", { length: 40 }),
+  phone: varchar("phone", { length: 40 }),
+  photoUrl: mediumtext("photoUrl"),
+  departmentId: int("departmentId"),
+  jobTitle: varchar("jobTitle", { length: 120 }),
+  reportingManagerUserId: int("reportingManagerUserId"),
+  dateJoined: varchar("dateJoined", { length: 10 }),
+  employmentStatus: mysqlEnum("employmentStatus", EMPLOYMENT_STATUSES).notNull().default("active"),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
 }, table => ({
-  stableBoardUnique: uniqueIndex("work_boards_workspace_stable_uq").on(table.workspaceId, table.stableKey),
-  workspaceIndex: index("work_boards_workspace_idx").on(table.workspaceId),
-  digestTaskIndex: index("work_boards_digest_task_idx").on(table.digestTaskUid),
+  userUnique: uniqueIndex("employee_profiles_workspace_user_uq").on(table.workspaceId, table.userId),
+  codeUnique: uniqueIndex("employee_profiles_workspace_code_uq").on(table.workspaceId, table.employeeCode),
+  workspaceIndex: index("employee_profiles_workspace_idx").on(table.workspaceId),
+  departmentIndex: index("employee_profiles_department_idx").on(table.departmentId),
 }));
 
-export const workGroups = mysqlTable("workGroups", {
-  id: int("id").autoincrement().primaryKey(),
-  boardId: int("boardId").notNull(),
-  stableKey: varchar("stableKey", { length: 96 }),
-  name: varchar("name", { length: 200 }).notNull(),
-  color: varchar("color", { length: 32 }).notNull().default("#858585"),
-  collapsed: boolean("collapsed").notNull().default(false),
-  sortOrder: int("sortOrder").notNull().default(0),
-  createdAt: timestamp("createdAt").defaultNow().notNull(),
-}, table => ({
-  stableGroupUnique: uniqueIndex("work_groups_board_stable_uq").on(table.boardId, table.stableKey),
-  boardIndex: index("work_groups_board_idx").on(table.boardId),
-}));
+export type EmployeeProfile = typeof employeeProfiles.$inferSelect;
 
-export const workItems = mysqlTable("workItems", {
+export const TASK_STATUSES = ["not_started", "in_progress", "under_review", "completed", "rejected"] as const;
+export const TASK_PRIORITIES = ["low", "medium", "high", "urgent"] as const;
+
+export const tasks = mysqlTable("tasks", {
   id: int("id").autoincrement().primaryKey(),
-  boardId: int("boardId").notNull(),
-  groupId: int("groupId").notNull(),
-  stableKey: varchar("stableKey", { length: 120 }),
-  title: varchar("title", { length: 500 }).notNull(),
-  status: mysqlEnum("status", ["Not started", "Working on it", "Stuck", "In review", "Done"]).notNull().default("Not started"),
-  ownerPersonId: int("ownerPersonId"),
+  workspaceId: int("workspaceId").notNull(),
+  title: varchar("title", { length: 240 }).notNull(),
+  description: text("description"),
+  assignedUserId: int("assignedUserId"),
+  createdBy: int("createdBy"),
+  departmentId: int("departmentId"),
+  priority: mysqlEnum("priority", TASK_PRIORITIES).notNull().default("medium"),
+  status: mysqlEnum("status", TASK_STATUSES).notNull().default("not_started"),
   startDate: varchar("startDate", { length: 10 }),
   dueDate: varchar("dueDate", { length: 10 }),
-  priority: mysqlEnum("priority", ["Critical", "High", "Medium", "Low"]).notNull().default("Medium"),
-  notes: text("notes"),
-  sortOrder: int("sortOrder").notNull().default(0),
-  createdAt: timestamp("createdAt").defaultNow().notNull(),
-  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+  completionNotes: text("completionNotes"),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
 }, table => ({
-  stableItemUnique: uniqueIndex("work_items_board_stable_uq").on(table.boardId, table.stableKey),
-  boardGroupIndex: index("work_items_board_group_idx").on(table.boardId, table.groupId),
-  ownerIndex: index("work_items_owner_idx").on(table.ownerPersonId),
-  dueIndex: index("work_items_due_idx").on(table.dueDate),
+  workspaceIndex: index("tasks_workspace_idx").on(table.workspaceId),
+  assigneeIndex: index("tasks_assignee_idx").on(table.assignedUserId),
+  departmentIndex: index("tasks_department_idx").on(table.departmentId),
+  statusIndex: index("tasks_workspace_status_idx").on(table.workspaceId, table.status),
+  dueIndex: index("tasks_due_idx").on(table.workspaceId, table.dueDate),
 }));
 
-export const workColumns = mysqlTable("workColumns", {
-  id: int("id").autoincrement().primaryKey(),
-  boardId: int("boardId").notNull(),
-  name: varchar("name", { length: 120 }).notNull(),
-  type: mysqlEnum("type", ["text", "number", "date", "status", "person"]).notNull(),
-  options: json("options").$type<Array<{ label: string; color: string }>>(),
-  sortOrder: int("sortOrder").notNull().default(0),
-  createdAt: timestamp("createdAt").defaultNow().notNull(),
-}, table => ({ boardIndex: index("work_columns_board_idx").on(table.boardId) }));
+export type Task = typeof tasks.$inferSelect;
 
-export const workCellValues = mysqlTable("workCellValues", {
+export const taskComments = mysqlTable("taskComments", {
   id: int("id").autoincrement().primaryKey(),
-  itemId: int("itemId").notNull(),
-  columnId: int("columnId").notNull(),
-  value: text("value"),
-  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
-}, table => ({
-  cellUnique: uniqueIndex("work_cell_item_column_uq").on(table.itemId, table.columnId),
-  columnIndex: index("work_cell_column_idx").on(table.columnId),
-}));
-
-export const workNotifications = mysqlTable("workNotifications", {
-  id: int("id").autoincrement().primaryKey(),
-  workspaceId: int("workspaceId").notNull(),
-  boardId: int("boardId").notNull(),
-  itemId: int("itemId").notNull(),
-  recipientPersonId: int("recipientPersonId").notNull(),
-  kind: mysqlEnum("kind", ["completion", "overdue_digest"]).notNull(),
-  digestDate: varchar("digestDate", { length: 10 }),
-  title: varchar("title", { length: 240 }).notNull(),
+  taskId: int("taskId").notNull(),
+  authorUserId: int("authorUserId").notNull(),
   body: text("body").notNull(),
-  readAt: timestamp("readAt"),
-  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  createdAt: createdAt(),
 }, table => ({
-  digestUnique: uniqueIndex("work_notifications_digest_uq").on(table.kind, table.boardId, table.digestDate, table.recipientPersonId),
-  inboxIndex: index("work_notifications_workspace_idx").on(table.workspaceId, table.createdAt),
+  taskIndex: index("task_comments_task_idx").on(table.taskId, table.createdAt),
 }));
 
-export const digestRuns = mysqlTable("digestRuns", {
+export type TaskComment = typeof taskComments.$inferSelect;
+
+export const taskAttachments = mysqlTable("taskAttachments", {
   id: int("id").autoincrement().primaryKey(),
-  boardId: int("boardId").notNull(),
-  localDate: varchar("localDate", { length: 10 }).notNull(),
-  status: mysqlEnum("status", ["running", "completed", "failed"]).notNull().default("running"),
-  overdueCount: int("overdueCount").notNull().default(0),
-  ownerCount: int("ownerCount").notNull().default(0),
-  error: text("error"),
-  startedAt: timestamp("startedAt").defaultNow().notNull(),
-  completedAt: timestamp("completedAt"),
+  taskId: int("taskId").notNull(),
+  fileName: varchar("fileName", { length: 255 }).notNull(),
+  mimeType: varchar("mimeType", { length: 120 }),
+  sizeBytes: int("sizeBytes"),
+  data: longtext("data"),
+  url: mediumtext("url"),
+  createdBy: int("createdBy"),
+  createdAt: createdAt(),
 }, table => ({
-  boardDateUnique: uniqueIndex("digest_runs_board_date_uq").on(table.boardId, table.localDate),
-  boardDateIndex: index("digest_runs_board_date_idx").on(table.boardId, table.localDate),
+  taskIndex: index("task_attachments_task_idx").on(table.taskId),
 }));
 
-export const digestOwnerDeliveries = mysqlTable("digestOwnerDeliveries", {
-  id: int("id").autoincrement().primaryKey(),
-  runId: int("runId").notNull(),
-  ownerPersonId: int("ownerPersonId").notNull(),
-  status: mysqlEnum("status", ["claimed", "sent"]).notNull().default("claimed"),
-  itemCount: int("itemCount").notNull().default(0),
-  createdAt: timestamp("createdAt").defaultNow().notNull(),
-  sentAt: timestamp("sentAt"),
-}, table => ({
-  ownerDeliveryUnique: uniqueIndex("digest_owner_delivery_run_person_uq").on(table.runId, table.ownerPersonId),
-  runIndex: index("digest_owner_delivery_run_idx").on(table.runId),
-}));
+export type TaskAttachment = typeof taskAttachments.$inferSelect;
 
-/* ------------------------------------------------------------------ */
-/* Business modules: CRM, services, projects, finance, documents       */
-/* ------------------------------------------------------------------ */
-
-const createdAt = () => timestamp("createdAt").defaultNow().notNull();
-const updatedAt = () => timestamp("updatedAt").defaultNow().onUpdateNow().notNull();
 
 export const CLIENTS_TYPES = ["lead", "prospect", "active", "previous", "inactive"] as const;
 

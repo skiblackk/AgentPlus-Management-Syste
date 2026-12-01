@@ -4,7 +4,7 @@ import { and, eq, ne, sql } from "drizzle-orm";
 import { COOKIE_NAME, ONE_YEAR_MS } from "../../shared/const";
 import { users, workspaceMembers } from "../../drizzle/schema";
 import * as db from "../db";
-import { ensureWorkspace } from "../work";
+import { ensureWorkspace } from "../workspace";
 import { getSessionCookieOptions } from "./cookies";
 import { sdk } from "./sdk";
 

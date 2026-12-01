@@ -11,7 +11,7 @@ const ROLES = [
   { value: "admin", label: "Administrator", grants: "All business modules, team roles except granting owner." },
   { value: "finance", label: "Finance manager", grants: "Finance, invoices, reports, clients and projects." },
   { value: "project_manager", label: "Project manager", grants: "Clients and projects. No financial figures." },
-  { value: "staff", label: "Staff member", grants: "Work log and assistant only. No client or financial data." },
+  { value: "staff", label: "Staff member", grants: "People, messages and assistant only. No client or financial data." },
 ] as const;
 
 export default function Team() {

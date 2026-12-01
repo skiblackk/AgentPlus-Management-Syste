@@ -1,4 +1,4 @@
-const CACHE = "agentplus-shell-v3";
+const CACHE = "agentplus-shell-v4";
 const SHELL = ["/", "/index.html", "/agentsplus-mark.svg", "/icon-192.png", "/icon-512.png", "/badge-72.png", "/manifest.json"];
 // Android and Chrome only draw notification images that are real PNGs at the size they expect.
 const NOTIFICATION_ICON = "/icon-192.png";

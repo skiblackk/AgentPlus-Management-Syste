@@ -119,7 +119,7 @@ export const STARTER_MONITORS = [
   {
     name: "AgentPlus Management",
     url: "https://agentplusmanagement.vercel.app",
-    description: "This workspace — clients, projects, finance, research and the work log.",
+    description: "This workspace — clients, projects, finance, research and messages.",
     environment: "production" as const,
     repo: "skiblackk/AgentPlus-Management-Syste",
   },

@@ -5,7 +5,6 @@ import { registerPasswordAuthRoutes } from "./passwordAuth";
 import { publicPlatformScript } from "./publicConfig";
 import { appRouter } from "../routers";
 import { createContext } from "./context";
-import { registerScheduledRoutes } from "./scheduled";
 import { registerIntegrationRoutes } from "../integrations";
 import { registerResearchRoutes } from "../research";
 import { registerBkmAlertRoutes } from "../bkmAlerts";
@@ -36,7 +35,6 @@ export function createApp() {
   app.get("/api/platform/config.js", (_req, res) => {
     res.set("Cache-Control", "no-store").type("application/javascript").send(publicPlatformScript());
   });
-  registerScheduledRoutes(app);
   // BKM watches itself and reports problems here (shared-secret header).
   registerBkmAlertRoutes(app);
   registerIntegrationRoutes(app);

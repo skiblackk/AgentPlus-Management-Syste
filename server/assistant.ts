@@ -9,10 +9,14 @@ import {
   clientNotes,
   clients,
   documentItems,
+  departments,
+  employeeProfiles,
   documents,
   projects,
   services,
+  tasks,
   transactions,
+  users,
 } from "../drizzle/schema";
 import { actor, can, syncInvoiceStatus } from "./business";
 import { has } from "./access";
@@ -573,13 +577,21 @@ export const assistantRouter = router({
       const { from, to, label } = period(question);
       const financeAllowed = ["owner", "admin", "finance"].includes(role);
 
-      const [txRows, docRows, clientRows, projectRows, serviceRows] = await Promise.all([
+      const [txRows, docRows, clientRows, projectRows, serviceRows, deptRows, empRows, taskRows] = await Promise.all([
         db.select().from(transactions).where(eq(transactions.workspaceId, workspace.id)),
         db.select().from(documents).where(eq(documents.workspaceId, workspace.id)),
         db.select().from(clients).where(eq(clients.workspaceId, workspace.id)),
         db.select().from(projects).where(eq(projects.workspaceId, workspace.id)),
         db.select().from(services).where(eq(services.workspaceId, workspace.id)),
+        db.select().from(departments).where(eq(departments.workspaceId, workspace.id)),
+        db.select({ profile: employeeProfiles, user: users }).from(employeeProfiles).innerJoin(users, eq(users.id, employeeProfiles.userId)).where(eq(employeeProfiles.workspaceId, workspace.id)),
+        db.select().from(tasks).where(eq(tasks.workspaceId, workspace.id)),
       ]);
+
+      // HR visibility: employees only see their own tasks/records.
+      const hrManager = ["owner", "admin", "project_manager"].includes(role);
+      const scopedTasks = hrManager ? taskRows : taskRows.filter(t => t.assignedUserId === userId);
+      const scopedEmps = hrManager ? empRows : empRows.filter(e => e.profile.userId === userId);
 
       const income = txRows.filter(tx => tx.kind === "income" && tx.status === "received" && tx.occurredOn >= from && tx.occurredOn <= to);
       const expenses = txRows.filter(tx => tx.kind === "expense" && tx.status !== "cancelled" && tx.occurredOn >= from && tx.occurredOn <= to);
@@ -830,6 +842,59 @@ export const assistantRouter = router({
             { label: "Net", value: currency(revenueMinor - expenseMinor) },
           ],
         });
+      }
+
+      /* HR tasks — overdue */
+      if (/\boverdue task|overdue work|late task/.test(question)) {
+        const overdue = scopedTasks.filter(t => t.dueDate && String(t.dueDate) < today() && !["completed", "rejected"].includes(t.status));
+        if (overdue.length === 0) {
+          return { kind: "tasks", answer: "No tasks are overdue.", bullets: [] };
+        }
+        return {
+          kind: "tasks",
+          answer: `${overdue.length} task${overdue.length === 1 ? " is" : "s are"} overdue.`,
+          bullets: overdue.slice(0, 8).map(t => `${t.title} · ${t.assignedUserId ? "assigned" : "unassigned"}${t.dueDate ? ` · due ${t.dueDate}` : ""} (${t.status.replace(/_/g, " ")})`),
+        };
+      }
+
+      /* HR tasks — counts by status */
+      if (/\btask|tasks\b/.test(question)) {
+        const byStatus = new Map<string, number>();
+        for (const t of scopedTasks) byStatus.set(t.status, (byStatus.get(t.status) ?? 0) + 1);
+        const total = scopedTasks.length;
+        return {
+          kind: "tasks",
+          answer: `${total} task${total === 1 ? "" : "s"} in scope${hrManager ? " across the workspace" : " assigned to you"}.`,
+          bullets: [...byStatus.entries()].map(([s, n]) => `${s.replace(/_/g, " ")}: ${n}`),
+          data: [...byStatus.entries()].map(([s, n]) => ({ label: s.replace(/_/g, " "), value: String(n) })),
+        };
+      }
+
+      /* HR employees */
+      if (/\bemployee|employees|staff directory|workload/.test(question)) {
+        if (scopedEmps.length === 0) {
+          return { kind: "employees", answer: "No employee profiles on file yet.", bullets: ["Add employees under Employees → New employee."] };
+        }
+        const deptName = new Map(deptRows.map(d => [d.id, d.name]));
+        return {
+          kind: "employees",
+          answer: `${scopedEmps.length} employee profile${scopedEmps.length === 1 ? "" : "s"} on file.`,
+          bullets: scopedEmps.slice(0, 10).map(e => `${e.user.name ?? e.user.email} · ${e.profile.jobTitle ?? "no title"} · ${e.profile.employmentStatus}${e.profile.departmentId ? ` · ${deptName.get(e.profile.departmentId) ?? ""}` : ""}`),
+        };
+      }
+
+      /* HR departments */
+      if (/\bdepartment|departments\b/.test(question)) {
+        if (deptRows.length === 0) {
+          return { kind: "departments", answer: "No departments set up yet.", bullets: ["Create departments under Departments."] };
+        }
+        const counts = new Map<number, number>();
+        for (const t of scopedTasks) if (t.departmentId) counts.set(t.departmentId, (counts.get(t.departmentId) ?? 0) + 1);
+        return {
+          kind: "departments",
+          answer: `${deptRows.length} department${deptRows.length === 1 ? "" : "s"} in this workspace.`,
+          bullets: deptRows.map(d => `${d.name}: ${counts.get(d.id) ?? 0} task${(counts.get(d.id) ?? 0) === 1 ? "" : "s"}`),
+        };
       }
 
       /* summary / default */

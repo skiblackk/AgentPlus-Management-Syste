@@ -1,8 +1,6 @@
 import { Link } from "wouter";
 import {
   ArrowUpRight,
-  ArrowRight,
-  Check,
   Clock3,
   CalendarClock,
   CircleDollarSign,
@@ -10,7 +8,6 @@ import {
   FolderKanban,
   Landmark,
   ListChecks,
-  Sparkles,
   TrendingDown,
   TrendingUp,
   UserPlus,
@@ -22,38 +19,6 @@ import { toast } from "sonner";
 import { Donut, TrendChart, BarList, Columns } from "../charts";
 import { compactMoney, money, monthLabel, shortDate, todayIso } from "../format";
 import { Button, Card, Empty, Loading, Progress, StatusBadge } from "../ui";
-
-function DailyFocus() {
-  const utils = trpc.useUtils();
-  const home = trpc.work.home.useQuery();
-  const boardId = home.data?.activeBoardId ?? 0;
-  const board = trpc.work.board.useQuery({ boardId }, { enabled: Boolean(boardId) });
-  const ship = trpc.work.updateItem.useMutation({
-    onSuccess: async () => { await Promise.all([utils.work.board.invalidate({ boardId }), home.refetch()]); toast.success("Shipped — nice work", { description: "A clear handoff keeps the whole studio moving." }); },
-    onError: error => toast.error(error.message),
-  });
-  if (!home.data) return null;
-  const identity = home.data.ownerIdentity;
-  const items = identity && board.data ? board.data.items.filter(item => item.ownerPersonId === identity.id) : [];
-  const open = items.filter(item => item.status !== "Done").sort((a, b) => {
-    const rank = (value: string) => value === "Critical" ? 0 : value === "High" ? 1 : value === "Medium" ? 2 : 3;
-    const priority = rank(a.priority) - rank(b.priority);
-    return priority || (a.dueDate || "9999-99-99").localeCompare(b.dueDate || "9999-99-99");
-  });
-  const completed = items.filter(item => item.status === "Done").length;
-  const progress = items.length ? Math.round(completed / items.length * 100) : 0;
-  const groups = board.data?.groups ?? [];
-  return (
-    <section className="bx-focus-studio" aria-label="Your personal focus">
-      <div className="bx-focus-copy"><span className="bx-focus-kicker"><span className="bx-live-dot" /> YOUR STUDIO / TODAY</span><h2>{identity ? "Your next win." : "Make it a team thing."}</h2><p>{identity ? "A small, clear next step beats a long list. Pick something, finish it, and keep the handoff clean." : "Link your profile to the work log to see your assigned tasks and personal delivery progress here."}</p><Link href="/work" className="bx-focus-link">{identity ? "Open the full work log" : "Open the team work log"} <ArrowRight size={14} /></Link></div>
-      <div className="bx-focus-panel">{identity ? <>
-        <div className="bx-focus-panel-top"><span>MY OPEN TASKS</span><span>{progress}% COMPLETE</span></div>
-        <div className="bx-focus-progress"><i style={{ width: `${progress}%` }} /></div>
-        {open.length ? <div className="bx-focus-list">{open.slice(0, 3).map(item => <div className="bx-focus-row" key={item.id}><span className={`bx-focus-status ${item.status === "Stuck" ? "stuck" : item.status === "In review" ? "review" : ""}`} /><span className="bx-focus-task"><b>{item.title}</b><small>{groups.find(group => group.id === item.groupId)?.name || "Work log"}{item.dueDate ? ` · Due ${shortDate(item.dueDate)}` : " · No due date"}</small></span><button className="bx-focus-ship" title={`Mark ${item.title} complete`} aria-label={`Mark ${item.title} complete`} disabled={ship.isPending} onClick={() => ship.mutate({ itemId: item.id, patch: { status: "Done" } })}><Check size={15} /></button></div>)}</div> : <div className="bx-focus-clear"><span>✦</span><b>{items.length ? "All clear. You shipped every task." : "Nothing assigned yet — space to create."}</b><small>{items.length ? "Enjoy the breathing room or help unblock a teammate." : "Your team lead can assign work in the Work log."}</small></div>}
-      </> : <div className="bx-focus-clear"><span>↗</span><b>Get your work in view.</b><small>The team profile links you to tasks, reminders and completion updates.</small></div>}</div>
-    </section>
-  );
-}
 
 const iconFor = (kind: string) => {
   if (kind.startsWith("client")) return <UserPlus size={13} />;
@@ -90,12 +55,11 @@ export default function Dashboard() {
     <>
       <section className="bx-dev-hero" aria-labelledby="workspace-heading">
         <div className="bx-dev-hero-copy">
-          <div className="bx-dev-kicker"><span className="bx-live-dot" /> AGENTPLUS / DELIVERY CONTROL <span className="bx-dev-kicker-date">{new Date().toLocaleDateString("en-KE", { weekday: "long", day: "numeric", month: "long" })}</span></div>
+          <div className="bx-dev-kicker"><span className="bx-live-dot" /> AGENTPLUS / OPERATIONS REGISTER <span className="bx-dev-kicker-date">{new Date().toLocaleDateString("en-KE", { weekday: "long", day: "numeric", month: "long" })}</span></div>
           <h1 id="workspace-heading">Make good work<br /><em>move forward.</em></h1>
           <p>One clear view of the work, people and money behind your next release. Built from your live workspace records.</p>
           <div className="bx-dev-hero-actions">
             <Link href="/projects" className="bx-btn bx-btn-orange">Open delivery board <ArrowUpRight size={15} /></Link>
-            <Link href="/assistant" className="bx-btn bx-btn-glass"><Sparkles size={14} /> Ask AgentPlus AI</Link>
           </div>
         </div>
         <div className="bx-dev-console" aria-label="Live workspace metrics">
@@ -111,8 +75,6 @@ export default function Dashboard() {
         </div>
         <div className="bx-dev-hero-grid" aria-hidden="true" />
       </section>
-
-      <DailyFocus />
 
       {finance ? (
         <>
@@ -195,7 +157,7 @@ export default function Dashboard() {
       <div className="bx-stats six" style={{ marginTop: 14 }}>
         <article className="bx-stat"><div className="bx-stat-label"><Users size={13} /> Total clients</div><div className="bx-stat-value">{business.clients}</div></article>
         <article className="bx-stat"><div className="bx-stat-label"><UserPlus size={13} /> Active clients</div><div className="bx-stat-value">{business.activeClients}</div></article>
-        <article className="bx-stat"><div className="bx-stat-label"><Sparkles size={13} /> New leads</div><div className="bx-stat-value">{business.newLeads}</div></article>
+        <article className="bx-stat"><div className="bx-stat-label"><UserPlus size={13} /> New leads</div><div className="bx-stat-value">{business.newLeads}</div></article>
         <article className="bx-stat"><div className="bx-stat-label"><FolderKanban size={13} /> Active projects</div><div className="bx-stat-value">{business.activeProjects}</div></article>
         <article className="bx-stat"><div className="bx-stat-label"><CalendarClock size={13} /> Pending projects</div><div className="bx-stat-value">{business.pendingProjects}</div></article>
         <article className="bx-stat"><div className="bx-stat-label"><ListChecks size={13} /> Completed</div><div className="bx-stat-value">{business.completedProjects}</div></article>
@@ -283,7 +245,7 @@ export default function Dashboard() {
       )}
 
       <p className="bx-muted" style={{ marginTop: 16, fontSize: 11 }}>
-        Snapshot generated {new Date().toLocaleTimeString("en-SG", { hour: "2-digit", minute: "2-digit" })} · {today}
+        Figures as of {new Date().toLocaleTimeString("en-SG", { hour: "2-digit", minute: "2-digit" })} · {today}
       </p>
     </>
   );

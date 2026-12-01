@@ -2,11 +2,13 @@ import { useDeferredValue, useEffect, useMemo, useRef, useState, type ReactNode 
 import { Link, Redirect, useLocation } from "wouter";
 import {
   Activity,
+  BarChart3,
   Bell,
   BookOpen,
   Building2,
   Cable,
   ChevronDown,
+  ClipboardList,
   FileText,
   FolderKanban,
   Landmark,
@@ -22,9 +24,8 @@ import {
   Receipt,
   Search,
   Settings2,
-  SquareKanban,
   ShieldCheck,
-  Sparkles,
+  Headset,
   Sun,
   Trash2,
   Users,
@@ -46,7 +47,7 @@ import {
 import { initials, relativeTime } from "./format";
 import { Badge, Button, Input, Modal, StatusBadge, cls } from "./ui";
 
-type NavPermission = "dashboard" | "work" | "people" | "research" | "messages" | "assistant" | "finance" | "crm" | "projects" | "monitor" | "catalog" | "team";
+type NavPermission = "dashboard" | "people" | "research" | "messages" | "assistant" | "finance" | "crm" | "projects" | "monitor" | "catalog" | "team" | "employees" | "departments" | "tasks";
 
 type InstallPromptEvent = Event & {
   prompt: () => Promise<void>;
@@ -58,11 +59,10 @@ const NAV: { label: string; items: { href: string; label: string; icon: ReactNod
     label: "Workspace",
     items: [
       { href: "/dashboard", label: "Overview", icon: <LayoutDashboard size={16} />, permission: "dashboard" },
-      { href: "/work", label: "Work log", icon: <SquareKanban size={16} />, permission: "work" },
       { href: "/people", label: "People", icon: <UsersRound size={16} />, permission: "people" },
       { href: "/research", label: "Research", icon: <BookOpen size={16} />, permission: "research" },
       { href: "/messages", label: "Messages", icon: <MessagesSquare size={16} />, permission: "messages" },
-      { href: "/assistant", label: "AI assistant", icon: <Sparkles size={16} />, permission: "assistant" },
+      { href: "/assistant", label: "Assistant", icon: <Headset size={16} />, permission: "assistant" },
     ],
   },
   {
@@ -80,6 +80,10 @@ const NAV: { label: string; items: { href: string; label: string; icon: ReactNod
       { href: "/services", label: "Services", icon: <Package size={16} /> },
       { href: "/reports", label: "Reports", icon: <Receipt size={16} />, permission: "finance" },
       { href: "/monitor", label: "Project monitor", icon: <Activity size={16} />, permission: "monitor" },
+      { href: "/departments", label: "Departments", icon: <Building2 size={16} />, permission: "departments" },
+      { href: "/employees", label: "Employees", icon: <Users size={16} />, permission: "employees" },
+      { href: "/tasks", label: "Tasks", icon: <ClipboardList size={16} />, permission: "tasks" },
+      { href: "/hr-reports", label: "HR reports", icon: <BarChart3 size={16} />, permission: "tasks" },
       { href: "/team", label: "Team", icon: <UsersRound size={16} />, permission: "team" },
       { href: "/integrations", label: "Integrations", icon: <Cable size={16} />, permission: "team" },
       { href: "/admin", label: "Control room", icon: <ShieldCheck size={16} />, permission: "team" },
@@ -88,7 +92,6 @@ const NAV: { label: string; items: { href: string; label: string; icon: ReactNod
 ];
 
 const QUICK_ACTIONS = [
-  { label: "Open work log", href: "/work", icon: <SquareKanban size={15} /> },
   { label: "New client", href: "/clients?new=1", icon: <Users size={15} /> },
   { label: "New project", href: "/projects?new=1", icon: <FolderKanban size={15} /> },
   { label: "Record income", href: "/finance?new=income", icon: <Landmark size={15} /> },
