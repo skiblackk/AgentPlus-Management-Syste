@@ -13,6 +13,7 @@ import {
   documents,
   projectMembers,
   projects,
+  pushSubscriptions,
   services,
   transactions,
   users,
@@ -21,7 +22,9 @@ import {
 } from "../drizzle/schema";
 import { renderDocumentPdf } from "./documentsPdf";
 import { ensureWorkspace } from "./work";
-import { protectedProcedure, router } from "./_core/trpc";
+import { protectedProcedure, publicProcedure, router } from "./_core/trpc";
+import { ENV } from "./_core/env";
+import { sendNotification, setVapidDetails } from "web-push";
 import type { TrpcContext } from "./_core/context";
 import { MODULES, effectiveAccess, has, isModuleKey, withOverride, type Access } from "./access";
 
@@ -393,6 +396,54 @@ export async function notify(
     body: body.slice(0, 500),
     link,
   });
+
+  // Best-effort web push so a phone is reached even when the app is closed.
+  void sendPushForNotification(db, workspaceId, title, body, link, options).catch(error =>
+    console.warn("[push] notification push failed", error)
+  );
+}
+
+async function sendPushForNotification(
+  db: Db,
+  workspaceId: number,
+  title: string,
+  body: string,
+  link: string | undefined,
+  options: { actorUserId?: number | null; recipientUserId?: number | null }
+) {
+  if (!ENV.vapidPublicKey || !ENV.vapidPrivateKey) return;
+  setVapidDetails(ENV.vapidSubject, ENV.vapidPublicKey, ENV.vapidPrivateKey);
+
+  let userIds: number[] = [];
+  if (options.recipientUserId != null) {
+    if (options.recipientUserId !== (options.actorUserId ?? null)) userIds = [options.recipientUserId];
+  } else {
+    const members = await db
+      .select({ userId: workspaceMembers.userId })
+      .from(workspaceMembers)
+      .where(eq(workspaceMembers.workspaceId, workspaceId));
+    userIds = members.map(row => row.userId).filter(id => id !== (options.actorUserId ?? null));
+  }
+  if (userIds.length === 0) return;
+
+  const subs = await db.select().from(pushSubscriptions).where(inArray(pushSubscriptions.userId, userIds));
+  await Promise.all(
+    subs.map(async sub => {
+      try {
+        await sendNotification(
+          { endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } },
+          JSON.stringify({ title: title.slice(0, 200), body: body.slice(0, 500), url: link ?? "/" })
+        );
+      } catch (error: any) {
+        const status = error?.statusCode ?? error?.status;
+        if (status === 404 || status === 410) {
+          await db.delete(pushSubscriptions).where(eq(pushSubscriptions.id, sub.id));
+        } else {
+          console.warn("[push] send failed", status, error?.body);
+        }
+      }
+    })
+  );
 }
 
 /** Rows a member may see: workspace-wide events plus the private ones addressed to them. */
@@ -2305,6 +2356,32 @@ export const businessRouter = router({
         .where(and(eq(businessNotifications.workspaceId, workspace.id), visibleTo(userId)));
       return { ok: true };
     }),
+  }),
+
+  push: router({
+    vapidPublicKey: publicProcedure.query(() => ({ publicKey: ENV.vapidPublicKey })),
+    subscribe: protectedProcedure
+      .input(
+        z.object({
+          endpoint: z.string().min(1).max(500),
+          keys: z.object({ p256dh: z.string().min(1).max(200), auth: z.string().min(1).max(100) }),
+        })
+      )
+      .mutation(async ({ ctx, input }) => {
+        const { db, userId } = await actor(ctx);
+        await db
+          .insert(pushSubscriptions)
+          .values({ userId, endpoint: input.endpoint, p256dh: input.keys.p256dh, auth: input.keys.auth })
+          .onDuplicateKeyUpdate({ set: { userId, p256dh: input.keys.p256dh, auth: input.keys.auth } });
+        return { ok: true };
+      }),
+    unsubscribe: protectedProcedure
+      .input(z.object({ endpoint: z.string().min(1).max(500) }))
+      .mutation(async ({ ctx, input }) => {
+        const { db } = await actor(ctx);
+        await db.delete(pushSubscriptions).where(eq(pushSubscriptions.endpoint, input.endpoint));
+        return { ok: true };
+      }),
   }),
 
   /* ---------------- global search ---------------- */

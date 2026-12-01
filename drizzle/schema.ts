@@ -437,6 +437,19 @@ export const businessNotifications = mysqlTable("businessNotifications", {
   createdAt: createdAt(),
 }, table => ({ inboxIndex: index("business_notifications_workspace_idx").on(table.workspaceId, table.createdAt) }));
 
+export const pushSubscriptions = mysqlTable("pushSubscriptions", {
+  id: int("id").autoincrement().primaryKey(),
+  userId: int("userId").notNull(),
+  /** Web Push endpoint URL (unique per subscription). */
+  endpoint: varchar("endpoint", { length: 500 }).notNull(),
+  p256dh: varchar("p256dh", { length: 200 }).notNull(),
+  auth: varchar("auth", { length: 100 }).notNull(),
+  createdAt: createdAt(),
+}, table => ({
+  byUser: index("push_subscriptions_user_idx").on(table.userId),
+  uniqueEndpoint: uniqueIndex("push_subscriptions_endpoint_unique").on(table.endpoint),
+}));
+
 export const assistantMessages = mysqlTable("assistantMessages", {
   id: int("id").autoincrement().primaryKey(),
   workspaceId: int("workspaceId").notNull(),

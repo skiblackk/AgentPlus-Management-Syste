@@ -5,6 +5,9 @@ export const ENV = {
   // an existing deployment keeps working after this rename.
   get cookieSecret() { return process.env.SESSION_SECRET || process.env.MANUS_JWT_SECRET || ""; },
   get databaseUrl() { return process.env.DATABASE_URL ?? ""; },
+  get vapidPublicKey() { return process.env.VAPID_PUBLIC_KEY ?? ""; },
+  get vapidPrivateKey() { return process.env.VAPID_PRIVATE_KEY ?? ""; },
+  get vapidSubject() { return process.env.VAPID_SUBJECT ?? "mailto:agentplus@localhost"; },
   get oAuthServerUrl() { return process.env.MANUS_OAUTH_API_URL ?? ""; },
   // Preserve the legacy hint when supplied; otherwise roles remain application data.
   get ownerOpenId() { return process.env.OWNER_OPEN_ID ?? ""; },

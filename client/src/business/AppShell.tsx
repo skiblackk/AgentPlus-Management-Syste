@@ -94,6 +94,7 @@ const QUICK_ACTIONS = [
 
 export default function AppShell({ children }: { children: ReactNode }) {
   const auth = useAuth();
+  const utils = trpc.useUtils();
   const [location, setLocation] = useLocation();
   const session = trpc.business.session.useQuery(undefined, { enabled: Boolean(auth.user), retry: 1 });
   const notifications = trpc.business.notifications.list.useQuery(undefined, {
@@ -108,6 +109,7 @@ export default function AppShell({ children }: { children: ReactNode }) {
   const markAllRead = trpc.business.notifications.markAllRead.useMutation({
     onSuccess: () => void notifications.refetch(),
   });
+  const pushSubscribe = trpc.business.push.subscribe.useMutation();
   const updateWorkspace = trpc.business.workspace.update.useMutation({
     onSuccess: async () => {
       toast.success("Workspace updated");
@@ -187,6 +189,13 @@ export default function AppShell({ children }: { children: ReactNode }) {
   const [alertsOn, setAlertsOn] = useState(false);
   const [alertState, setAlertState] = useState<NotificationPermission | "unsupported">(() => alertPermission());
 
+  // iPhones only allow web notifications once AgentPlus is added to the Home Screen.
+  const iosNeedsInstall =
+    typeof navigator !== "undefined" &&
+    /iphone|ipad|ipod/i.test(navigator.userAgent) &&
+    !window.matchMedia("(display-mode: standalone)").matches &&
+    !(navigator as unknown as { standalone?: boolean }).standalone;
+
   useEffect(() => {
     setAlertState(alertPermission());
   }, []);
@@ -194,6 +203,39 @@ export default function AppShell({ children }: { children: ReactNode }) {
   useEffect(() => {
     setAlertsOn(Boolean(meId) && alertsEnabled(meId as number) && alertPermission() === "granted");
   }, [meId]);
+
+  // Keep a web push subscription in sync with the alerts toggle so a phone can be reached
+  // even when the app (and its tab) is fully closed.
+  useEffect(() => {
+    if (!alertsOn || !("serviceWorker" in navigator) || !("PushManager" in window)) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const registration = await navigator.serviceWorker.ready;
+        const { publicKey } = await utils.business.push.vapidPublicKey.fetch();
+        if (!publicKey || cancelled) return;
+        let subscription = await registration.pushManager.getSubscription();
+        if (!subscription) {
+          subscription = await registration.pushManager.subscribe({
+            userVisibleOnly: true,
+            applicationServerKey: urlBase64ToUint8Array(publicKey) as BufferSource,
+          });
+        }
+        const json = subscription.toJSON();
+        if (json.endpoint && json.keys?.p256dh && json.keys?.auth) {
+          await pushSubscribe.mutateAsync({
+            endpoint: json.endpoint,
+            keys: { p256dh: json.keys.p256dh, auth: json.keys.auth },
+          });
+        }
+      } catch (error) {
+        console.warn("[AgentPlus] push subscription failed", error);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [alertsOn, utils, pushSubscribe]);
 
   useDesktopAlerts(notifications.data?.rows, {
     enabled: alertsOn,
@@ -208,7 +250,7 @@ export default function AppShell({ children }: { children: ReactNode }) {
     if (alertsOn) {
       setAlertsEnabled(meId, false);
       setAlertsOn(false);
-      toast.success("Laptop alerts off");
+      toast.success("Device alerts off");
       return;
     }
     const result = await askForAlerts();
@@ -223,7 +265,7 @@ export default function AppShell({ children }: { children: ReactNode }) {
     }
     setAlertsEnabled(meId, true);
     setAlertsOn(true);
-    toast.success("Laptop alerts on");
+    toast.success("Device alerts on");
   };
 
   const go = (href: string) => {
@@ -422,15 +464,17 @@ export default function AppShell({ children }: { children: ReactNode }) {
                   </div>
                   <div className="bx-notif-foot">
                     <div>
-                      <b>Laptop alerts</b>
+                      <b>Device alerts</b>
                       <small>
-                        {alertState === "unsupported"
-                          ? "This browser cannot show them"
-                          : alertState === "denied"
-                            ? "Blocked — allow notifications for this site in your browser"
-                            : alertsOn
-                              ? "New activity pops up even while you are in another tab"
-                              : "Pop up new activity while this tab runs in the background"}
+                        {iosNeedsInstall
+                          ? "On iPhone, add AgentPlus to your Home Screen to install it and turn on notifications"
+                          : alertState === "unsupported"
+                            ? "This browser cannot show them"
+                            : alertState === "denied"
+                              ? "Blocked — allow notifications for this site in your browser"
+                              : alertsOn
+                                ? "New activity reaches this device even when AgentPlus is closed"
+                                : "Get a notification on this device when something new happens"}
                       </small>
                     </div>
                     {alertState !== "unsupported" && alertState !== "denied" && (
@@ -442,7 +486,7 @@ export default function AppShell({ children }: { children: ReactNode }) {
                       <Button
                         size="sm"
                         variant="ghost"
-                        onClick={() => showAlert("AgentPlus alerts are on", "New activity will pop up here while the tab is in the background.")}
+                        onClick={() => showAlert("AgentPlus alerts are on", "New activity will pop up on this device.")}
                       >
                         Test
                       </Button>
@@ -617,4 +661,14 @@ async function resizeImage(file: File, max: number): Promise<string> {
   context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
   bitmap.close?.();
   return canvas.toDataURL("image/png");
+}
+
+/** Decodes a base64url VAPID public key into the bytes PushManager expects. */
+function urlBase64ToUint8Array(base64String: string): Uint8Array {
+  const padding = "=".repeat((4 - (base64String.length % 4)) % 4);
+  const base64 = (base64String + padding).replace(/-/g, "+").replace(/_/g, "/");
+  const raw = window.atob(base64);
+  const output = new Uint8Array(raw.length);
+  for (let i = 0; i < raw.length; ++i) output[i] = raw.charCodeAt(i);
+  return output;
 }

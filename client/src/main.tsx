@@ -72,6 +72,17 @@ const trpcClient = trpc.createClient({
   ],
 });
 
+// Register the service worker in the built app so AgentPlus can be installed on a phone,
+// cached for offline use and receive web push. Development keeps it off: its cache-first
+// strategy would otherwise serve stale modules instead of Vite's live ones.
+if (import.meta.env.PROD && "serviceWorker" in navigator) {
+  window.addEventListener("load", () => {
+    navigator.serviceWorker.register("/sw.js").catch(error => {
+      console.warn("[AgentPlus] Service worker registration failed:", error);
+    });
+  });
+}
+
 createRoot(document.getElementById("root")!).render(
   <trpc.Provider client={trpcClient} queryClient={queryClient}>
     <QueryClientProvider client={queryClient}>

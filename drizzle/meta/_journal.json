@@ -92,6 +92,13 @@
       "when": 1795947000000,
       "tag": "0012_message_notifications",
       "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "5",
+      "when": 1795948000000,
+      "tag": "0013_push_subscriptions",
+      "breakpoints": true
     }
   ]
 }
