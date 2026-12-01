@@ -110,6 +110,7 @@ export default function AppShell({ children }: { children: ReactNode }) {
     onSuccess: () => void notifications.refetch(),
   });
   const pushSubscribe = trpc.business.push.subscribe.useMutation();
+  const pushUnsubscribe = trpc.business.push.unsubscribe.useMutation();
   const updateWorkspace = trpc.business.workspace.update.useMutation({
     onSuccess: async () => {
       toast.success("Workspace updated");
@@ -250,6 +251,19 @@ export default function AppShell({ children }: { children: ReactNode }) {
     if (alertsOn) {
       setAlertsEnabled(meId, false);
       setAlertsOn(false);
+      // Drop the server row and the browser subscription: off has to mean no more pushes.
+      void (async () => {
+        try {
+          const registration = await navigator.serviceWorker.ready;
+          const subscription = await registration.pushManager.getSubscription();
+          if (subscription) {
+            await pushUnsubscribe.mutateAsync({ endpoint: subscription.endpoint });
+            await subscription.unsubscribe();
+          }
+        } catch (error) {
+          console.warn("[AgentPlus] push unsubscribe failed", error);
+        }
+      })();
       toast.success("Device alerts off");
       return;
     }
