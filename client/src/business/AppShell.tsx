@@ -48,6 +48,11 @@ import { Badge, Button, Input, Modal, StatusBadge, cls } from "./ui";
 
 type NavPermission = "dashboard" | "work" | "people" | "research" | "messages" | "assistant" | "finance" | "crm" | "projects" | "monitor" | "catalog" | "team";
 
+type InstallPromptEvent = Event & {
+  prompt: () => Promise<void>;
+  userChoice: Promise<{ outcome: "accepted" | "dismissed" }>;
+};
+
 const NAV: { label: string; items: { href: string; label: string; icon: ReactNode; permission?: NavPermission }[] }[] = [
   {
     label: "Workspace",
@@ -188,6 +193,7 @@ export default function AppShell({ children }: { children: ReactNode }) {
 
   const meId = session.data?.user.id ?? null;
   const [alertsOn, setAlertsOn] = useState(false);
+  const [installPrompt, setInstallPrompt] = useState<InstallPromptEvent | null>(null);
   const [alertState, setAlertState] = useState<NotificationPermission | "unsupported">(() => alertPermission());
 
   // iPhones only allow web notifications once AgentPlus is added to the Home Screen.
@@ -199,6 +205,22 @@ export default function AppShell({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     setAlertState(alertPermission());
+  }, []);
+
+  // A phone only labels alerts as AgentPlus instead of Chrome once the app is installed,
+  // so keep the browser's install prompt around and offer it from the alerts panel.
+  useEffect(() => {
+    const capture = (event: Event) => {
+      event.preventDefault();
+      setInstallPrompt(event as InstallPromptEvent);
+    };
+    const installed = () => setInstallPrompt(null);
+    window.addEventListener("beforeinstallprompt", capture);
+    window.addEventListener("appinstalled", installed);
+    return () => {
+      window.removeEventListener("beforeinstallprompt", capture);
+      window.removeEventListener("appinstalled", installed);
+    };
   }, []);
 
   useEffect(() => {
@@ -245,6 +267,14 @@ export default function AppShell({ children }: { children: ReactNode }) {
       if (link) setLocation(link);
     },
   });
+
+  const installApp = async () => {
+    if (!installPrompt) return;
+    await installPrompt.prompt();
+    const choice = await installPrompt.userChoice;
+    setInstallPrompt(null);
+    if (choice.outcome === "accepted") toast.success("AgentPlus installed — alerts will show as AgentPlus");
+  };
 
   const toggleAlerts = async () => {
     if (!meId) return;
@@ -487,13 +517,25 @@ export default function AppShell({ children }: { children: ReactNode }) {
                             : alertState === "denied"
                               ? "Blocked — allow notifications for this site in your browser"
                               : alertsOn
-                                ? "New activity reaches this device even when AgentPlus is closed"
+                                ? installPrompt
+                                  ? "New activity reaches this device even when AgentPlus is closed · install AgentPlus so alerts are labelled AgentPlus, not Chrome"
+                                  : "New activity reaches this device even when AgentPlus is closed"
                                 : "Get a notification on this device when something new happens"}
                       </small>
                     </div>
                     {alertState !== "unsupported" && alertState !== "denied" && (
                       <Button size="sm" variant={alertsOn ? "ghost" : "outline"} onClick={() => void toggleAlerts()}>
                         {alertsOn ? "Turn off" : "Turn on"}
+                      </Button>
+                    )}
+                    {installPrompt && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        title="Install AgentPlus so alerts arrive as AgentPlus instead of Chrome"
+                        onClick={() => void installApp()}
+                      >
+                        Install app
                       </Button>
                     )}
                     {alertsOn && (

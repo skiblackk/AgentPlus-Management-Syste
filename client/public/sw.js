@@ -1,5 +1,8 @@
-const CACHE = "agentplus-shell-v2";
-const SHELL = ["/", "/index.html", "/agentsplus-mark.svg", "/icon-192.png", "/icon-512.png", "/manifest.json"];
+const CACHE = "agentplus-shell-v3";
+const SHELL = ["/", "/index.html", "/agentsplus-mark.svg", "/icon-192.png", "/icon-512.png", "/badge-72.png", "/manifest.json"];
+// Android and Chrome only draw notification images that are real PNGs at the size they expect.
+const NOTIFICATION_ICON = "/icon-192.png";
+const NOTIFICATION_BADGE = "/badge-72.png";
 
 self.addEventListener("install", event => {
   event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(SHELL)).catch(() => {}));
@@ -44,15 +47,19 @@ self.addEventListener("fetch", event => {
   );
 });
 
-// Ready for web push: shows an OS notification and focuses the app on tap.
+// Web push: show a notification the phone attributes to AgentPlus, and open the app on tap.
 self.addEventListener("push", event => {
   let data = { title: "AgentPlus", body: "You have new activity.", url: "/" };
   try { if (event.data) data = { ...data, ...event.data.json() }; } catch {}
+  const title = data.title || "AgentPlus";
   event.waitUntil(
-    self.registration.showNotification(data.title, {
-      body: data.body,
-      icon: "/agentsplus-mark.svg",
-      badge: "/agentsplus-mark.svg",
+    self.registration.showNotification(title, {
+      body: data.body || "",
+      icon: NOTIFICATION_ICON,
+      badge: NOTIFICATION_BADGE,
+      tag: data.tag || "agentplus-activity",
+      renotify: true,
+      vibrate: [90, 60, 90],
       data: { url: data.url || "/" },
     })
   );

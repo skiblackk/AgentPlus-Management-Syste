@@ -31,12 +31,12 @@ export default function WorkLog() {
     <>
       <PageHeader
         eyebrow="STUDIO / DELIVERY"
-        title="The work, in motion."
-        description="A shared, living workbench for plans, handoffs and the small wins that move a project forward."
+        title="Client work, on the record."
+        description="What has already been done and what still needs doing — one shared record the team reads before touching a client's project."
         actions={<a href="/dashboard" className="bx-btn bx-btn-outline">Executive overview <ArrowUpRight size={14} /></a>}
       />
       <section className="bx-worklog-intro">
-        <div><span className="bx-worklog-orbit"><Sparkles size={18} /></span><div><b>Make progress visible.</b><small>Table it. Map it. Ship it. Your team’s changes stay in sync across every view.</small></div></div>
+        <div><span className="bx-worklog-orbit"><Sparkles size={18} /></span><div><b>Progress log + next steps.</b><small>Log finished client work and what changed, so nobody repeats it. Keep the project's outstanding work in the same place.</small></div></div>
         <div className="bx-worklog-board-switcher"><label htmlFor="worklog-board">ACTIVE BOARD</label><select id="worklog-board" value={selectedBoardId ?? ""} onChange={event => setSelectedBoardId(Number(event.target.value))}>{home.data.boards.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></div>
       </section>
       {selectedBoardId && board.data ? (

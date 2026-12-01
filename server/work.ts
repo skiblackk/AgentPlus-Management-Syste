@@ -36,8 +36,15 @@ const statusSchema = z.enum(STATUSES);
 const prioritySchema = z.enum(PRIORITIES);
 const COLORS = ["#C65A3A", "#D49A3F", "#6C8A70", "#6285A5"] as const;
 const SHARED_WORKSPACE_KEY = "agentsplus-shared-workspace";
-const DEFAULT_BOARD_KEY = "agentsplus-work-log";
-const DEFAULT_BOARD_NAME = "Work log";
+const DEFAULT_BOARD_KEY = "agentsplus-client-work";
+const DEFAULT_BOARD_NAME = "Client work";
+/** Finished work stays on the board as the progress record; everything else is what is still owed. */
+const DEFAULT_GROUPS = [
+  { stableKey: "needs-doing", name: "Needs doing", color: "#C65A3A" },
+  { stableKey: "in-progress", name: "In progress", color: "#D49A3F" },
+  { stableKey: "waiting-on-client", name: "Waiting on client", color: "#6285A5" },
+  { stableKey: "progress-log", name: "Done — progress log", color: "#6C8A70" },
+] as const;
 const SINGAPORE_TZ = "Asia/Singapore";
 const DIGEST_CRON = "0 0 0 * * *";
 const DIGEST_PATH = "/api/scheduled/overdue-digest";
@@ -83,6 +90,16 @@ export async function ensureWorkspace(userId: number) {
   if (!existingBoard) {
     await db.insert(workBoards).values({ workspaceId: workspace.id, stableKey: DEFAULT_BOARD_KEY, name: DEFAULT_BOARD_NAME })
       .onDuplicateKeyUpdate({ set: { stableKey: sql`${workBoards.stableKey}` } });
+    const [board] = await db.select({ id: workBoards.id }).from(workBoards)
+      .where(and(eq(workBoards.workspaceId, workspace.id), eq(workBoards.stableKey, DEFAULT_BOARD_KEY))).limit(1);
+    if (board) {
+      const [existingGroup] = await db.select({ id: workGroups.id }).from(workGroups).where(eq(workGroups.boardId, board.id)).limit(1);
+      if (!existingGroup) {
+        await db.insert(workGroups).values(DEFAULT_GROUPS.map((group, index) => ({
+          boardId: board.id, stableKey: group.stableKey, name: group.name, color: group.color, sortOrder: index,
+        }))).onDuplicateKeyUpdate({ set: { stableKey: sql`${workGroups.stableKey}` } });
+      }
+    }
   }
   return { db, workspace };
 }

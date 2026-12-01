@@ -14,7 +14,7 @@ export type AlertRow = {
   actorUserId?: number | null;
 };
 
-const ICON = "/agentplus-logo.jpeg";
+const ICON = "/icon-192.png";
 const STORAGE_PREFIX = "agentplus.desktopAlerts";
 
 export const alertsSupported = (): boolean =>
