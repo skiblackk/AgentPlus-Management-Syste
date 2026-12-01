@@ -4,6 +4,7 @@ import {
   Check,
   Clock,
   Download,
+  FileText,
   FileVideo,
   GitMerge,
   ImagePlus,
@@ -330,6 +331,22 @@ export default function Research() {
     }
   };
 
+  const attachDocument = async (file: File | undefined) => {
+    if (!openId || !file) return;
+    if (file.size > 20 * 1024 * 1024) {
+      toast.error("Documents must be 20 MB or smaller");
+      return;
+    }
+    setBusy("attach-document");
+    try {
+      attach.mutate({ postId: openId, kind: "document", data: await readBase64(file), mimeType: file.type || "application/octet-stream", fileName: file.name });
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "That document could not be added");
+    } finally {
+      setBusy(null);
+    }
+  };
+
   if (feed.isLoading) return <Loading label="Loading research" />;
   if (feed.error) {
     return (
@@ -576,6 +593,10 @@ export default function Research() {
               {busy === "attach-video" ? <Loader2 size={13} className="bx-spin" /> : <Upload size={13} />} Upload video
               <input type="file" accept="video/mp4,video/webm,video/quicktime" hidden onChange={event => { void attachVideo(event.target.files?.[0]); event.target.value = ""; }} />
             </label>
+            <label className="bx-btn bx-btn-sm bx-btn-outline" style={{ cursor: "pointer" }}>
+              {busy === "attach-document" ? <Loader2 size={13} className="bx-spin" /> : <Upload size={13} />} Upload document
+              <input type="file" accept="application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain,text/csv" hidden onChange={event => { void attachDocument(event.target.files?.[0]); event.target.value = ""; }} />
+            </label>
             <AddLinkInline onAdd={url => attach.mutate({ postId: openId, kind: "link", url })} loading={attach.isPending} />
           </div>
           )}
@@ -611,6 +632,21 @@ export default function Research() {
                 <video controls preload="metadata" src={`/api/research/assets/${asset.id}`} style={{ width: "100%", borderRadius: 10, background: "#000" }} />
                 <div style={{ display: "flex", gap: 8, alignItems: "center", marginTop: 4 }}>
                   <small className="bx-muted"><FileVideo size={11} /> {asset.fileName ?? "Uploaded video"} {size(asset.sizeBytes)}</small>
+                  {detail.data!.canEdit && (
+                    <button className="bx-link" style={{ fontSize: 11 }} onClick={() => removeAsset.mutate({ id: asset.id })}>Remove</button>
+                  )}
+                </div>
+              </div>
+            ))}
+
+            {detail.data.assets.filter(asset => asset.kind === "document").map(asset => (
+              <div key={asset.id} className="bx-card">
+                <div className="bx-card-body" style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                  <FileText size={16} />
+                  <a href={`/api/research/assets/${asset.id}`} target="_blank" rel="noreferrer" className="bx-link" style={{ fontSize: 12, flex: 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                    {asset.fileName ?? "Document"}
+                  </a>
+                  <small className="bx-muted">{size(asset.sizeBytes)}</small>
                   {detail.data!.canEdit && (
                     <button className="bx-link" style={{ fontSize: 11 }} onClick={() => removeAsset.mutate({ id: asset.id })}>Remove</button>
                   )}

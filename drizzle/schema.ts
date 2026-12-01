@@ -470,7 +470,7 @@ export const leaveRequests = mysqlTable("leaveRequests", {
 export type AttendanceRecord = typeof attendanceRecords.$inferSelect;
 export type LeaveRequest = typeof leaveRequests.$inferSelect;
 
-export const RESEARCH_ASSET_KINDS = ["image", "video", "link"] as const;
+export const RESEARCH_ASSET_KINDS = ["image", "video", "link", "document"] as const;
 
 /** Written research a team member files: text, images, uploaded video and video links. */
 export const researchPosts = mysqlTable("researchPosts", {
@@ -577,13 +577,30 @@ export const teamMessages = mysqlTable("teamMessages", {
   senderUserId: int("senderUserId").notNull(),
   recipientUserId: int("recipientUserId"),
   kind: mysqlEnum("kind", MESSAGE_KINDS).notNull().default("direct"),
-  body: text("body").notNull(),
+  body: text("body"),
   createdAt: createdAt(),
 }, table => ({
   workspaceIndex: index("team_messages_workspace_idx").on(table.workspaceId),
   recipientIndex: index("team_messages_recipient_idx").on(table.recipientUserId),
   senderIndex: index("team_messages_sender_idx").on(table.senderUserId),
 }));
+
+export const teamMessageAttachments = mysqlTable("teamMessageAttachments", {
+  id: int("id").autoincrement().primaryKey(),
+  workspaceId: int("workspaceId").notNull(),
+  messageId: int("messageId").notNull(),
+  kind: mysqlEnum("kind", ["image", "video", "document"] as const).notNull(),
+  mimeType: varchar("mimeType", { length: 120 }),
+  fileName: varchar("fileName", { length: 255 }),
+  sizeBytes: int("sizeBytes"),
+  data: longtext("data"),
+  createdAt: createdAt(),
+}, table => ({
+  messageIndex: index("team_message_attachments_message_idx").on(table.messageId),
+  workspaceIndex: index("team_message_attachments_workspace_idx").on(table.workspaceId),
+}));
+
+export type TeamMessageAttachment = typeof teamMessageAttachments.$inferSelect;
 
 /** Per-member read state, so unread counts belong to a person rather than the workspace. */
 export const teamMessageReads = mysqlTable("teamMessageReads", {

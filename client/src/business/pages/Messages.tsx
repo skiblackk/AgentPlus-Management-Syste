@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Megaphone, MessagesSquare, Send } from "lucide-react";
+import { FileText, FileVideo, Image as ImageIcon, Megaphone, MessagesSquare, Paperclip, Send, X } from "lucide-react";
 import { toast } from "sonner";
 import { trpc } from "@/lib/trpc";
 import { useAuth } from "@/_core/hooks/useAuth";
@@ -25,6 +25,18 @@ function readDraft(userId: number | null, conversation: number | null): string {
   }
 }
 
+function stripDataUrl(value: string): string {
+  return value.includes(",") ? value.slice(value.indexOf(",") + 1) : value;
+}
+function readBase64(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(stripDataUrl(String(reader.result ?? "")));
+    reader.onerror = () => reject(new Error("That file could not be read"));
+    reader.readAsDataURL(file);
+  });
+}
+
 function writeDraft(userId: number | null, conversation: number | null, text: string): void {
   if (!userId) return;
   try {
@@ -43,12 +55,15 @@ export default function Messages() {
   /** null means the team broadcast channel. */
   const [active, setActive] = useState<number | null>(null);
   const [body, setBody] = useState("");
+  const [pending, setPending] = useState<{ kind: "image" | "video" | "document"; data: string; mimeType: string; fileName: string }[]>([]);
+  const fileInput = useRef<HTMLInputElement | null>(null);
   const thread = trpc.messages.thread.useQuery({ memberId: active }, { refetchInterval: 15000 });
   const log = useRef<HTMLDivElement | null>(null);
 
   const send = trpc.messages.send.useMutation({
     onSuccess: async () => {
       setBody("");
+      setPending([]);
       writeDraft(meId, active, "");
       await Promise.all([utils.messages.thread.invalidate(), utils.messages.overview.invalidate()]);
     },
@@ -170,7 +185,21 @@ export default function Messages() {
                   <div className="bx-msg-avatar">{initials(message.senderName)}</div>
                   <div className="bx-msg-body">
                     {!message.mine && <b className="bx-msg-sender">{message.senderName}</b>}
-                    <p>{message.body}</p>
+                    {message.body ? <p>{message.body}</p> : null}
+                    {(message.attachments ?? []).length > 0 && (
+                      <div style={{ display: "flex", flexDirection: "column", gap: 6, marginTop: 4 }}>
+                        {(message.attachments ?? []).map((a: any) => {
+                          const url = `/api/messages/attachments/${a.id}`;
+                          if (a.kind === "image") return <img key={a.id} src={url} alt={a.fileName ?? "image"} style={{ maxWidth: 240, borderRadius: 8, border: "1px solid var(--bx-line)" }} />;
+                          if (a.kind === "video") return <video key={a.id} controls preload="metadata" src={url} style={{ maxWidth: 320, borderRadius: 8 }} />;
+                          return (
+                            <a key={a.id} href={url} target="_blank" rel="noreferrer" className="bx-link" style={{ fontSize: 12, display: "inline-flex", alignItems: "center", gap: 4 }}>
+                              <FileText size={12} /> {a.fileName ?? "Document"}
+                            </a>
+                          );
+                        })}
+                      </div>
+                    )}
                     <small>{relativeTime(message.createdAt)}</small>
                   </div>
                 </div>
@@ -185,8 +214,8 @@ export default function Messages() {
               onSubmit={event => {
                 event.preventDefault();
                 const text = body.trim();
-                if (!text || send.isPending) return;
-                send.mutate({ body: text, recipientUserId: active });
+                if ((!text && pending.length === 0) || send.isPending) return;
+                send.mutate({ body: text || null, recipientUserId: active, attachments: pending });
               }}
             >
               <Textarea
@@ -205,11 +234,46 @@ export default function Messages() {
                   }
                 }}
               />
+              {pending.length > 0 && (
+                <div style={{ display: "flex", gap: 6, flexWrap: "wrap", padding: "6px 12px 0" }}>
+                  {pending.map((p, idx) => (
+                    <span key={idx} className="bx-badge" style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+                      {p.kind === "image" ? <ImageIcon size={11} /> : p.kind === "video" ? <FileVideo size={11} /> : <FileText size={11} />}
+                      <span style={{ maxWidth: 120, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{p.fileName}</span>
+                      <button type="button" onClick={() => setPending(current => current.filter((_, i) => i !== idx))} style={{ border: "none", background: "transparent", cursor: "pointer", padding: 0 }}>
+                        <X size={11} />
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              )}
+              <label className="bx-send" style={{ cursor: "pointer", display: "inline-flex", alignItems: "center", justifyContent: "center" }} aria-label="Attach file" title="Attach image, document or video">
+                <Paperclip size={16} />
+                <input
+                  ref={fileInput}
+                  type="file"
+                  accept="image/*,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,video/mp4,video/webm,video/quicktime"
+                  hidden
+                  onChange={async event => {
+                    const file = event.target.files?.[0];
+                    event.target.value = "";
+                    if (!file) return;
+                    if (file.size > 20 * 1024 * 1024) { toast.error("Files must be 20 MB or smaller"); return; }
+                    try {
+                      const kind = file.type.startsWith("image/") ? "image" : file.type.startsWith("video/") ? "video" : "document";
+                      const data = await readBase64(file);
+                      setPending(current => [...current, { kind, data, mimeType: file.type || "application/octet-stream", fileName: file.name }]);
+                    } catch (error) {
+                      toast.error(error instanceof Error ? error.message : "That file could not be added");
+                    }
+                  }}
+                />
+              </label>
               <button
                 className="bx-send"
                 type="submit"
                 aria-label="Send message"
-                disabled={!body.trim() || send.isPending}
+                disabled={(!body.trim() && pending.length === 0) || send.isPending}
               >
                 <Send size={16} />
               </button>

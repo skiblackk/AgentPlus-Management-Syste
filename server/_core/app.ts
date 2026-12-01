@@ -7,6 +7,7 @@ import { appRouter } from "../routers";
 import { createContext } from "./context";
 import { registerIntegrationRoutes } from "../integrations";
 import { registerResearchRoutes } from "../research";
+import { registerMessageRoutes } from "../messages";
 import { registerBkmAlertRoutes } from "../bkmAlerts";
 
 /**
@@ -39,6 +40,7 @@ export function createApp() {
   registerBkmAlertRoutes(app);
   registerIntegrationRoutes(app);
   registerResearchRoutes(app);
+  registerMessageRoutes(app);
   registerDevAuthRoutes(app);
   registerPasswordAuthRoutes(app);
   // tRPC API

@@ -3,6 +3,7 @@ import { and, asc, desc, eq, inArray, isNull, or, type SQL } from "drizzle-orm";
 import { z } from "zod";
 import {
   businessNotifications,
+  teamMessageAttachments,
   teamMessageReads,
   teamMessages,
   users,
@@ -10,6 +11,8 @@ import {
 } from "../drizzle/schema";
 import { protectedProcedure, router } from "./_core/trpc";
 import type { TrpcContext } from "./_core/context";
+import { sdk } from "./_core/sdk";
+import { getDb } from "./db";
 import { actor, audit, notify, visibleTo } from "./business";
 import { effectiveAccess, has } from "./access";
 
@@ -69,7 +72,13 @@ export function canSeeMessage(
 }
 
 const intId = z.number().int().positive();
-const body = z.string().trim().min(1).max(4000);
+const body = z.string().trim().max(4000).optional().nullable();
+const attachmentInput = z.object({
+  kind: z.enum(["image", "video", "document"]),
+  data: z.string().max(28_000_000),
+  mimeType: z.string().max(120).optional(),
+  fileName: z.string().max(255).optional(),
+});
 
 const messageColumns = {
   id: teamMessages.id,
@@ -87,20 +96,21 @@ type MessageRow = {
   senderUserId: number;
   recipientUserId: number | null;
   kind: string;
-  body: string;
+  body: string | null;
   createdAt: Date;
   senderName: string | null;
   senderEmail: string | null;
 };
 
-const outbound = (row: MessageRow, userId: number) => ({
+const outbound = (row: MessageRow, userId: number, attachments: { id: number; kind: string; mimeType: string | null; fileName: string | null; sizeBytes: number | null }[] = []) => ({
   id: row.id,
-  body: row.body,
+  body: row.body ?? "",
   kind: row.kind,
   createdAt: row.createdAt,
   senderUserId: row.senderUserId,
   senderName: row.senderName ?? row.senderEmail ?? "Team member",
   mine: row.senderUserId === userId,
+  attachments,
 });
 
 /* ------------------------------------------------------------------ */
@@ -154,7 +164,7 @@ export const messagesRouter = router({
           email: member.email,
           role: member.role,
           title: member.title,
-          lastMessage: last ? last.body.replace(/\s+/g, " ").slice(0, 120) : null,
+          lastMessage: last ? ((last.body ?? "").replace(/\s+/g, " ").slice(0, 120) || "Attachment") : null,
           lastAt: last?.createdAt ?? null,
           unread,
         };
@@ -169,7 +179,7 @@ export const messagesRouter = router({
       me: userId,
       canBroadcast: role === "owner" || role === "admin",
       broadcast: {
-        lastMessage: lastBroadcast ? lastBroadcast.body.replace(/\s+/g, " ").slice(0, 120) : null,
+        lastMessage: lastBroadcast ? (lastBroadcast.body ?? "").replace(/\s+/g, " ").slice(0, 120) || "Attachment" : null,
         lastAt: lastBroadcast?.createdAt ?? null,
         lastSender: lastBroadcast ? nameOf(lastBroadcast.senderUserId) : null,
         unread: broadcastUnread,
@@ -193,12 +203,22 @@ export const messagesRouter = router({
           .where(and(eq(teamMessages.workspaceId, workspace.id), eq(teamMessages.kind, "broadcast")))
           .orderBy(desc(teamMessages.id))
           .limit(200);
+        const ids = rows.map(row => row.id);
+        const attRows = ids.length
+          ? await db.select().from(teamMessageAttachments).where(inArray(teamMessageAttachments.messageId, ids))
+          : [];
+        const byMsg = new Map<number, typeof attRows>();
+        for (const a of attRows) {
+          const list = byMsg.get(a.messageId) ?? [];
+          list.push(a);
+          byMsg.set(a.messageId, list);
+        }
         return {
           kind: "broadcast" as const,
           title: "Team broadcast",
           subtitle: "Everyone in the workspace can read this channel.",
           canPost: role === "owner" || role === "admin",
-          messages: rows.reverse().map(row => outbound(row, userId)),
+          messages: rows.reverse().map(row => outbound(row, userId, (byMsg.get(row.id) ?? []).map(a => ({ id: a.id, kind: a.kind, mimeType: a.mimeType, fileName: a.fileName, sizeBytes: a.sizeBytes })))),
         };
       }
 
@@ -222,21 +242,37 @@ export const messagesRouter = router({
         .orderBy(desc(teamMessages.id))
         .limit(200);
 
+      const ids = rows.map(row => row.id);
+      const attRows = ids.length
+        ? await db.select().from(teamMessageAttachments).where(inArray(teamMessageAttachments.messageId, ids))
+        : [];
+      const byMsg = new Map<number, typeof attRows>();
+      for (const a of attRows) {
+        const list = byMsg.get(a.messageId) ?? [];
+        list.push(a);
+        byMsg.set(a.messageId, list);
+      }
+
       return {
         kind: "direct" as const,
         title: target.name ?? target.email ?? "Team member",
         subtitle: "Private conversation — only the two of you can read it.",
         canPost: true,
-        messages: rows.reverse().map(row => outbound(row, userId)),
+        messages: rows.reverse().map(row => outbound(row, userId, (byMsg.get(row.id) ?? []).map(a => ({ id: a.id, kind: a.kind, mimeType: a.mimeType, fileName: a.fileName, sizeBytes: a.sizeBytes })))),
       };
     }),
 
   /** Sends a direct message, or a broadcast when no recipient is given. */
   send: protectedProcedure
-    .input(z.object({ body, recipientUserId: intId.optional().nullable() }))
+    .input(z.object({ body: body.optional(), recipientUserId: intId.optional().nullable(), attachments: z.array(attachmentInput).max(6).optional() }))
     .mutation(async ({ ctx, input }) => {
       const { db, workspace, userId, role } = await messagesActor(ctx);
       const broadcast = !input.recipientUserId;
+      const attachments = input.attachments ?? [];
+      const text = (input.body ?? "").trim();
+      if (!text && attachments.length === 0) {
+        throw new TRPCError({ code: "BAD_REQUEST", message: "Write a message or attach a file." });
+      }
 
       if (broadcast && role !== "owner" && role !== "admin") {
         throw new TRPCError({ code: "FORBIDDEN", message: "Only owners and admins can send a team broadcast." });
@@ -261,19 +297,32 @@ export const messagesRouter = router({
         senderUserId: userId,
         recipientUserId: broadcast ? null : input.recipientUserId ?? null,
         kind: broadcast ? "broadcast" : "direct",
-        body: input.body,
+        body: text || null,
       });
+
+      if (attachments.length) {
+        const rows = attachments.map(att => ({
+          workspaceId: workspace.id,
+          messageId: inserted.insertId,
+          kind: att.kind as "image" | "video" | "document",
+          mimeType: att.mimeType ?? null,
+          fileName: att.fileName ?? null,
+          sizeBytes: Buffer.from((att.data.includes(",") ? att.data.slice(att.data.indexOf(",") + 1) : att.data), "base64").length,
+          data: att.data,
+        }));
+        await db.insert(teamMessageAttachments).values(rows);
+      }
 
       /* The inbox and the laptop alerts are both fed by notifications, so a message that raised
          none reached nobody until they happened to open Messages. A direct message is addressed to
          one member; a broadcast to the whole workspace (the sender is skipped by the alert hook). */
       const [sender] = await db.select({ name: users.name }).from(users).where(eq(users.id, userId)).limit(1);
       const senderName = sender?.name?.trim() || "a teammate";
-      const preview = input.body.replace(/\s+/g, " ").trim().slice(0, 140);
+      const preview = (text || (attachments.length ? "[attachment]" : "")).replace(/\s+/g, " ").trim().slice(0, 140);
 
       if (broadcast) {
         await audit(db, workspace.id, userId, "messages.broadcast", "message", inserted.insertId, {
-          chars: input.body.length,
+          chars: text.length,
         });
         await notify(db, workspace.id, "message", `Team broadcast from ${senderName}`, preview, "/messages", {
           actorUserId: userId,
@@ -347,3 +396,27 @@ export const messagesRouter = router({
       return { ok: true };
     }),
 });
+
+export function registerMessageRoutes(app: import("express").Express) {
+  app.get("/api/messages/attachments/:id", async (req: import("express").Request, res: import("express").Response) => {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ error: "Invalid attachment" });
+    let user;
+    try { user = await sdk.authenticateRequest(req); } catch { return res.status(401).json({ error: "Please sign in" }); }
+    if (!user) return res.status(401).json({ error: "Please sign in" });
+    const db = await getDb();
+    if (!db) return res.status(503).json({ error: "Database is not available" });
+    const [member] = await db.select().from(workspaceMembers).where(eq(workspaceMembers.userId, user.id)).limit(1);
+    if (!member) return res.status(403).json({ error: "Workspace access denied" });
+    if (!has(effectiveAccess(member.role, member.access), "messages")) return res.status(403).json({ error: "No access to messages" });
+    const [att] = await db.select().from(teamMessageAttachments).where(and(eq(teamMessageAttachments.id, id), eq(teamMessageAttachments.workspaceId, member.workspaceId))).limit(1);
+    if (!att) return res.status(404).json({ error: "Not found" });
+    if (!att.data) return res.status(404).json({ error: "No file stored" });
+    const buffer = Buffer.from(att.data, "base64");
+    const safeName = (att.fileName ?? `attachment-${att.id}`).replace(/[^\w.-]/g, "_");
+    res.setHeader("Content-Type", att.mimeType ?? "application/octet-stream");
+    res.setHeader("Content-Disposition", `inline; filename="${safeName}"`);
+    res.setHeader("Content-Length", String(buffer.length));
+    return res.end(buffer);
+  });
+}

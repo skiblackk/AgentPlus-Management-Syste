@@ -20,10 +20,13 @@ import { getDb } from "./db";
 export const MAX_VIDEO_BYTES = 20 * 1024 * 1024;
 /** ~2.5 MB after the browser shrinks the picture. */
 export const MAX_IMAGE_BYTES = 2_500_000;
+/** 20 MB for documents. */
+export const MAX_DOCUMENT_BYTES = 20 * 1024 * 1024;
 export const MAX_ASSETS_PER_POST = 12;
 
 export const IMAGE_MIMES = ["image/jpeg", "image/png", "image/webp"] as const;
 export const VIDEO_MIMES = ["video/mp4", "video/webm", "video/quicktime", "video/ogg"] as const;
+export const DOCUMENT_MIMES = ["application/pdf", "application/msword", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "application/vnd.ms-excel", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "text/plain", "text/csv"] as const;
 
 export type VideoProvider = "youtube" | "tiktok" | "vimeo" | "instagram" | "facebook" | "file" | "web";
 
@@ -135,17 +138,17 @@ function invalid(message: string): never {
   throw new TRPCError({ code: "BAD_REQUEST", message });
 }
 
-function payload(data: string | undefined, mimeType: string | undefined, kind: "image" | "video") {
-  if (!data) invalid(kind === "image" ? "Choose an image to attach." : "Choose a video to upload.");
-  const allowed: readonly string[] = kind === "image" ? IMAGE_MIMES : VIDEO_MIMES;
+function payload(data: string | undefined, mimeType: string | undefined, kind: "image" | "video" | "document") {
+  if (!data) invalid(kind === "image" ? "Choose an image to attach." : kind === "video" ? "Choose a video to upload." : "Choose a document to upload.");
+  const allowed: readonly string[] = kind === "image" ? IMAGE_MIMES : kind === "video" ? VIDEO_MIMES : DOCUMENT_MIMES;
   if (!mimeType || !allowed.includes(mimeType)) {
-    invalid(kind === "image" ? "Images must be JPEG, PNG or WebP." : "Videos must be MP4, WebM, MOV or Ogg.");
+    invalid(kind === "image" ? "Images must be JPEG, PNG or WebP." : kind === "video" ? "Videos must be MP4, WebM, MOV or Ogg." : "Documents must be PDF, Word, Excel, CSV or text.");
   }
   const bytes = base64Bytes(data as string);
-  const limit = kind === "image" ? MAX_IMAGE_BYTES : MAX_VIDEO_BYTES;
+  const limit = kind === "image" ? MAX_IMAGE_BYTES : kind === "video" ? MAX_VIDEO_BYTES : MAX_DOCUMENT_BYTES;
   if (bytes === 0) invalid("That file is empty.");
   if (bytes > limit) {
-    invalid(kind === "image" ? "That image is too large. Try a smaller file." : "Videos must be 20 MB or smaller. Paste a YouTube or TikTok link for longer video.");
+    invalid(kind === "image" ? "That image is too large. Try a smaller file." : kind === "video" ? "Videos must be 20 MB or smaller. Paste a YouTube or TikTok link for longer video." : "Documents must be 20 MB or smaller.");
   }
   return { bytes, mimeType: mimeType as string, data: data as string };
 }
@@ -382,6 +385,7 @@ export const researchRouter = router({
         topic: postTopic.optional().default(""),
         body: postBody,
         images: z.array(z.object({ data: z.string().max(4_000_000), mimeType: z.string().max(120) })).max(6).optional(),
+        documents: z.array(z.object({ data: z.string().max(28_000_000), mimeType: z.string().max(120), fileName: z.string().max(255).optional() })).max(6).optional(),
         links: z.array(z.string().trim().max(2048)).max(6).optional(),
         video: z
           .object({ data: z.string().max(28_000_000), mimeType: z.string().max(120), fileName: z.string().max(255).optional() })
@@ -403,6 +407,10 @@ export const researchRouter = router({
       const video = input.video
         ? { ...payload(input.video.data, input.video.mimeType, "video"), fileName: input.video.fileName ?? null }
         : null;
+      const documents = (input.documents ?? []).map(doc => ({
+        ...payload(doc.data, doc.mimeType, "document"),
+        fileName: doc.fileName ?? null,
+      }));
 
       const [created] = await db
         .insert(researchPosts)
@@ -440,6 +448,16 @@ export const researchRouter = router({
               },
             ]
           : []),
+        ...documents.map(doc => ({
+          workspaceId: workspace.id,
+          postId: created.id,
+          kind: "document" as const,
+          provider: "upload",
+          mimeType: doc.mimeType,
+          fileName: doc.fileName,
+          sizeBytes: doc.bytes,
+          data: doc.data,
+        })),
         ...links.map(link => ({
           workspaceId: workspace.id,
           postId: created.id,
@@ -458,6 +476,7 @@ export const researchRouter = router({
         title: input.title,
         images: images.length,
         videos: video ? 1 : 0,
+        documents: documents.length,
         links: links.length,
       });
       await logActivity(db, workspace.id, userId, "research", `${role === "staff" ? "Staff" : "Team"} filed research “${input.title.slice(0, 80)}”`, {
@@ -538,7 +557,7 @@ export const researchRouter = router({
     .input(
       z.object({
         postId: intId,
-        kind: z.enum(["image", "video", "link"]),
+        kind: z.enum(["image", "video", "link", "document"]),
         data: z.string().max(28_000_000).optional(),
         mimeType: z.string().max(120).optional(),
         fileName: z.string().max(255).optional(),
@@ -582,14 +601,14 @@ export const researchRouter = router({
         return { id: created.id };
       }
 
-      const file = payload(input.data, input.mimeType, input.kind);
+      const file = payload(input.data, input.mimeType, input.kind as "image" | "video" | "document");
       const [created] = await db
         .insert(researchAssets)
         .values({
           workspaceId: workspace.id,
           postId: post.id,
           kind: input.kind,
-          provider: input.kind === "video" ? "upload" : "",
+          provider: input.kind === "video" || input.kind === "document" ? "upload" : "",
           mimeType: file.mimeType,
           fileName: input.fileName ?? null,
           sizeBytes: file.bytes,
