@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { useLocation, useSearch } from "wouter";
-import { ArrowDownLeft, ArrowUpRight, Download, Landmark, Pencil, Plus, Receipt, Search, Wallet } from "lucide-react";
+import { ArrowDownLeft, ArrowUpRight, Download, Landmark, Pencil, Plus, Receipt, Search, Trash2, Wallet } from "lucide-react";
 import { toast } from "sonner";
 import { trpc } from "@/lib/trpc";
 import { EXPENSE_CATEGORIES, PAYMENT_METHODS, downloadCsv, money, monthStartIso, shortDate, todayIso, yearStartIso } from "../format";
@@ -46,6 +46,8 @@ export default function Finance() {
   const clients = trpc.business.clients.list.useQuery({});
   const projects = trpc.business.projects.list.useQuery({});
   const services = trpc.business.services.list.useQuery();
+  // Offered on income rows so a payment recorded here also reduces that invoice's balance.
+  const invoices = trpc.business.documents.list.useQuery({ type: "invoice" });
   const summary = trpc.business.transactions.summary.useQuery({ from: range.from, to: range.to });
   const list = trpc.business.transactions.list.useQuery({
     from: range.from,
@@ -62,6 +64,7 @@ export default function Finance() {
     clientId: presetClient,
     projectId: presetProject,
     serviceId: "",
+    invoiceId: "",
     category: "Software subscriptions",
     method: "Bank transfer",
     reference: "",
@@ -74,6 +77,7 @@ export default function Finance() {
     amount: "",
     clientId: "",
     projectId: "",
+    invoiceId: "",
     category: "",
     method: "",
     reference: "",
@@ -102,6 +106,8 @@ export default function Finance() {
       utils.business.dashboard.invalidate(),
       utils.business.clients.list.invalidate(),
       utils.business.projects.list.invalidate(),
+      utils.business.documents.list.invalidate(),
+      utils.business.documents.get.invalidate(),
     ]);
   };
 
@@ -122,6 +128,18 @@ export default function Finance() {
     },
     onError: error => toast.error(error.message),
   });
+  const remove = trpc.business.transactions.delete.useMutation({
+    onSuccess: async () => {
+      toast.success("Transaction deleted — invoice balances recalculated");
+      setEditing(null);
+      await invalidate();
+    },
+    onError: error => toast.error(error.message),
+  });
+  const deleteTransaction = (id: number) => {
+    if (!window.confirm("Delete this transaction? Invoice balances and revenue are recalculated and the deletion stays in the audit log.")) return;
+    remove.mutate({ id, reason: "Deleted from the finance register" });
+  };
 
   const rows = list.data ?? [];
   const totals = summary.data;
@@ -145,6 +163,7 @@ export default function Finance() {
     reference: form.reference || null,
     description: form.description || null,
     status: form.status,
+    invoiceId: form.kind === "income" && form.invoiceId ? Number(form.invoiceId) : null,
     receiptUrl: form.receiptUrl.trim() || null,
   });
 
@@ -179,6 +198,7 @@ export default function Finance() {
       amount: (tx.amountMinor / 100).toFixed(2),
       clientId: tx.clientId ? String(tx.clientId) : "",
       projectId: tx.projectId ? String(tx.projectId) : "",
+      invoiceId: tx.invoiceId ? String(tx.invoiceId) : "",
       category: tx.category ?? "",
       method: tx.method ?? "",
       reference: tx.reference ?? "",
@@ -317,9 +337,14 @@ export default function Finance() {
                       {tx.kind === "income" ? "+" : "−"}{money(tx.amountMinor)}
                     </td>
                     <td className="right">
-                      <button className="bx-icon-btn" aria-label="Correct transaction" title="Correct transaction" onClick={() => openEdit(tx.id)}>
-                        <Pencil size={13} />
-                      </button>
+                      <div style={{ display: "flex", gap: 2, justifyContent: "flex-end" }}>
+                        <button className="bx-icon-btn" aria-label="Correct transaction" title="Correct transaction" onClick={() => openEdit(tx.id)}>
+                          <Pencil size={13} />
+                        </button>
+                        <button className="bx-icon-btn" aria-label="Delete transaction" title="Delete transaction" onClick={() => deleteTransaction(tx.id)}>
+                          <Trash2 size={13} />
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 ))}
@@ -422,6 +447,17 @@ export default function Finance() {
                     {(services.data ?? []).map(service => <option key={service.id} value={service.id}>{service.name}</option>)}
                   </Select>
                 </Field>
+                <Field label="Apply to invoice" hint="Deducts from the outstanding balance">
+                  <Select value={form.invoiceId} onChange={event => setForm({ ...form, invoiceId: event.target.value })}>
+                    <option value="">Not linked</option>
+                    {(invoices.data ?? [])
+                      .filter(invoice => invoice.status !== "void")
+                      .filter(invoice => !form.clientId || String(invoice.clientId) === form.clientId)
+                      .map(invoice => (
+                        <option key={invoice.id} value={invoice.id}>{invoice.number} · {money(invoice.balanceMinor)} left</option>
+                      ))}
+                  </Select>
+                </Field>
               </>
             ) : (
               <Field label="Expense category *" className="full">
@@ -476,6 +512,7 @@ export default function Finance() {
                   reference: draft.reference || null,
                   description: draft.description || null,
                   status: draft.status,
+                  invoiceId: draft.invoiceId ? Number(draft.invoiceId) : null,
                   reason: draft.reason || "Payment correction",
                 })}
               >
@@ -506,6 +543,14 @@ export default function Finance() {
               <Select value={draft.projectId} onChange={event => setDraft({ ...draft, projectId: event.target.value })}>
                 <option value="">Not linked</option>
                 {projectOptions(draft.clientId).map(project => <option key={project.id} value={project.id}>{project.name}</option>)}
+              </Select>
+            </Field>
+            <Field label="Invoice" hint="Changing this recalculates both invoices">
+              <Select value={draft.invoiceId} onChange={event => setDraft({ ...draft, invoiceId: event.target.value })}>
+                <option value="">Not linked</option>
+                {(invoices.data ?? []).map(invoice => (
+                  <option key={invoice.id} value={invoice.id}>{invoice.number} · {money(invoice.balanceMinor)} left</option>
+                ))}
               </Select>
             </Field>
             <Field label="Category"><Input value={draft.category} onChange={event => setDraft({ ...draft, category: event.target.value })} /></Field>

@@ -342,7 +342,7 @@ export default function Documents() {
             detail.data && (
               <>
                 <Button icon={<Download size={14} />} loading={pdf.isPending} onClick={() => pdf.mutate({ id: detail.data!.document.id })}>Download PDF</Button>
-                {detail.data.paidMinor === 0 && !["void", "paid"].includes(detail.data.document.status) && (
+                {detail.data.document.status !== "void" && (
                   <Button icon={<Pencil size={14} />} onClick={openEditor}>Edit</Button>
                 )}
                 {detail.data.document.type === "invoice" && detail.data.balanceMinor > 0 && detail.data.document.status !== "void" && (

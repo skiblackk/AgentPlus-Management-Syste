@@ -1553,6 +1553,7 @@ export const businessRouter = router({
           description: shortText(2000),
           status: z.enum(["received", "pending", "refunded", "cancelled"]).default("received"),
           receiptUrl: shortText(2048),
+          invoiceId: optionalId,
         })
       )
       .mutation(async ({ ctx, input }) => {
@@ -1564,24 +1565,40 @@ export const businessRouter = router({
         if (input.category && !EXPENSE_CATEGORIES.includes(input.category as (typeof EXPENSE_CATEGORIES)[number]) && input.kind === "expense") {
           throw new TRPCError({ code: "BAD_REQUEST", message: "Unknown expense category" });
         }
-        await assertLinks(db, workspace.id, { clientId: input.clientId, projectId: input.projectId });
-        const [inserted] = await db.insert(transactions).values({
-          workspaceId: workspace.id,
-          kind: input.kind,
-          clientId: input.clientId ?? null,
-          projectId: input.projectId ?? null,
-          serviceId: input.serviceId ?? null,
-          occurredOn: input.occurredOn,
-          amountMinor: input.amountMinor,
-          method: input.method ?? null,
-          reference: input.reference ?? null,
-          description: input.description ?? null,
-          category: input.kind === "expense" ? input.category ?? "Other expenses" : null,
-          status: input.status,
-          receiptUrl: input.receiptUrl ?? null,
-          createdBy: userId,
+        if (input.invoiceId && input.kind !== "income") {
+          throw new TRPCError({ code: "BAD_REQUEST", message: "Only income can be applied to an invoice" });
+        }
+        // An income row may now name the invoice it settles, so a deposit recorded here
+        // reduces what the client owes instead of sitting beside the invoice untouched.
+        const invoice = input.invoiceId
+          ? await assertInvoicePayment(db, workspace.id, input.invoiceId, input.amountMinor, input.status)
+          : null;
+        if (invoice && input.clientId && input.clientId !== invoice.clientId) {
+          throw new TRPCError({ code: "BAD_REQUEST", message: "That invoice belongs to a different client" });
+        }
+        await assertLinks(db, workspace.id, { clientId: input.clientId ?? invoice?.clientId ?? null, projectId: input.projectId });
+        // The payment row and the invoice status it drives must commit together.
+        const id = await db.transaction(async tx => {
+          const [inserted] = await tx.insert(transactions).values({
+            workspaceId: workspace.id,
+            kind: input.kind,
+            clientId: input.clientId ?? invoice?.clientId ?? null,
+            projectId: input.projectId ?? invoice?.projectId ?? null,
+            serviceId: input.serviceId ?? null,
+            invoiceId: invoice?.id ?? null,
+            occurredOn: input.occurredOn,
+            amountMinor: input.amountMinor,
+            method: input.method ?? null,
+            reference: input.reference ?? null,
+            description: input.description ?? null,
+            category: input.kind === "expense" ? input.category ?? "Other expenses" : null,
+            status: input.status,
+            receiptUrl: input.receiptUrl ?? null,
+            createdBy: userId,
+          });
+          if (invoice) await syncInvoiceStatus(tx, invoice.id);
+          return inserted.insertId;
         });
-        const id = inserted.insertId;
         const label = input.kind === "income" ? "Payment received" : "Expense recorded";
         await logActivity(db, workspace.id, userId, `${input.kind}.created`, `${label}: ${input.description ?? input.category ?? "transaction"}`, {
           entityType: "transaction",
@@ -1607,6 +1624,7 @@ export const businessRouter = router({
           status: z.enum(["received", "pending", "refunded", "cancelled"]).optional(),
           clientId: optionalId,
           projectId: optionalId,
+          invoiceId: optionalId,
           reason: z.string().trim().max(300).optional(),
         })
       )
@@ -1620,12 +1638,33 @@ export const businessRouter = router({
           .limit(1);
         if (!existing) throw new TRPCError({ code: "NOT_FOUND", message: "Transaction not found" });
         const patch: Record<string, unknown> = {};
-        for (const key of ["occurredOn", "amountMinor", "category", "method", "reference", "description", "status", "clientId", "projectId"] as const) {
+        for (const key of ["occurredOn", "amountMinor", "category", "method", "reference", "description", "status", "clientId", "projectId", "invoiceId"] as const) {
           if (input[key] !== undefined) patch[key] = input[key];
         }
         if (Object.keys(patch).length === 0) return { ok: true };
         await assertLinks(db, workspace.id, { clientId: patch.clientId as number | null, projectId: patch.projectId as number | null });
+        // A corrected payment must still respect the invoice it settles, otherwise editing
+        // an amount would be a way around the overpayment guard.
+        const invoiceId = patch.invoiceId === undefined ? existing.invoiceId : (patch.invoiceId as number | null);
+        if (invoiceId) {
+          if (existing.kind !== "income") {
+            throw new TRPCError({ code: "BAD_REQUEST", message: "Only income can be applied to an invoice" });
+          }
+          await assertInvoicePayment(
+            db,
+            workspace.id,
+            invoiceId,
+            (patch.amountMinor as number | undefined) ?? existing.amountMinor,
+            (patch.status as string | undefined) ?? existing.status,
+            existing.id
+          );
+        }
         await db.update(transactions).set(patch).where(eq(transactions.id, input.id));
+        // Both the invoice a payment left and the one it joined need their status re-derived.
+        const affectedInvoices = new Set<number>();
+        if (existing.invoiceId) affectedInvoices.add(existing.invoiceId);
+        if (typeof invoiceId === "number") affectedInvoices.add(invoiceId);
+        for (const documentId of affectedInvoices) await syncInvoiceStatus(db, documentId);
         await audit(db, workspace.id, userId, "transaction.update", "transaction", input.id, {
           reason: input.reason ?? null,
           before: existing,
@@ -1634,6 +1673,34 @@ export const businessRouter = router({
         await logActivity(db, workspace.id, userId, "transaction.updated", `Transaction corrected${input.reason ? `: ${input.reason}` : ""}`, {
           entityType: "transaction",
           entityId: input.id,
+        });
+        return { ok: true };
+      }),
+
+    delete: protectedProcedure
+      .input(z.object({ id: intId, reason: z.string().trim().max(300).optional() }))
+      .mutation(async ({ ctx, input }) => {
+        const { db, workspace, userId, access } = await actor(ctx);
+        requireArea(access, "finance");
+        const [existing] = await db
+          .select()
+          .from(transactions)
+          .where(and(eq(transactions.id, input.id), eq(transactions.workspaceId, workspace.id)))
+          .limit(1);
+        if (!existing) throw new TRPCError({ code: "NOT_FOUND", message: "Transaction not found" });
+        // Removing a payment changes what its invoice is owed, so both writes commit together.
+        await db.transaction(async tx => {
+          await tx.delete(transactions).where(eq(transactions.id, existing.id));
+          if (existing.invoiceId) await syncInvoiceStatus(tx, existing.invoiceId);
+        });
+        await audit(db, workspace.id, userId, "transaction.delete", "transaction", existing.id, {
+          reason: input.reason ?? null,
+          deleted: existing,
+        });
+        await logActivity(db, workspace.id, userId, "transaction.deleted", `Transaction deleted${input.reason ? `: ${input.reason}` : ""}`, {
+          entityType: "transaction",
+          entityId: existing.id,
+          amountMinor: existing.amountMinor,
         });
         return { ok: true };
       }),
@@ -1917,12 +1984,6 @@ export const businessRouter = router({
         }
         const paymentRows = await db.select().from(transactions).where(eq(transactions.invoiceId, doc.id));
         const alreadyPaidMinor = receivedIncome(paymentRows).reduce((total, tx) => total + tx.amountMinor, 0);
-        if (alreadyPaidMinor > 0 || doc.status === "paid") {
-          throw new TRPCError({
-            code: "BAD_REQUEST",
-            message: "Payments are already recorded against this document, so it can no longer be edited. Void it and issue a new one.",
-          });
-        }
 
         const clientId = input.clientId ?? doc.clientId;
         const [client] = await db
@@ -1964,35 +2025,48 @@ export const businessRouter = router({
         const discounted = Math.max(0, subtotal - discountMinor);
         const total = Math.round(discounted + (discounted * taxPercent) / 100);
 
-        await db
-          .update(documents)
-          .set({
-            clientId,
-            projectId,
-            issueDate: input.issueDate ?? doc.issueDate,
-            dueDate: input.dueDate === undefined ? doc.dueDate : input.dueDate ?? null,
-            subtotalMinor: subtotal,
-            discountMinor,
-            taxPercent,
-            totalMinor: total,
-            notes: input.notes === undefined ? doc.notes : input.notes ?? null,
-            paymentInstructions:
-              input.paymentInstructions === undefined ? doc.paymentInstructions : input.paymentInstructions ?? null,
-          })
-          .where(eq(documents.id, doc.id));
-
-        if (input.items) {
-          await db.delete(documentItems).where(eq(documentItems.documentId, doc.id));
-          await db.insert(documentItems).values(
-            input.items.map((item, index) => ({
-              documentId: doc.id,
-              description: item.description,
-              quantity: item.quantity,
-              unitPriceMinor: item.unitPriceMinor,
-              sortOrder: index,
-            }))
-          );
+        // A price may be corrected after a deposit has landed. What cannot happen is a total
+        // below money already received: the client would end up owing a negative balance.
+        if (total < alreadyPaidMinor) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: `The new total (USD ${(total / 100).toFixed(2)}) is below the USD ${(alreadyPaidMinor / 100).toFixed(2)} already paid. Delete or refund that payment first.`,
+          });
         }
+
+        // Header, line items and the status implied by the new total must land together.
+        await db.transaction(async tx => {
+          await tx
+            .update(documents)
+            .set({
+              clientId,
+              projectId,
+              issueDate: input.issueDate ?? doc.issueDate,
+              dueDate: input.dueDate === undefined ? doc.dueDate : input.dueDate ?? null,
+              subtotalMinor: subtotal,
+              discountMinor,
+              taxPercent,
+              totalMinor: total,
+              notes: input.notes === undefined ? doc.notes : input.notes ?? null,
+              paymentInstructions:
+                input.paymentInstructions === undefined ? doc.paymentInstructions : input.paymentInstructions ?? null,
+            })
+            .where(eq(documents.id, doc.id));
+
+          if (input.items) {
+            await tx.delete(documentItems).where(eq(documentItems.documentId, doc.id));
+            await tx.insert(documentItems).values(
+              input.items.map((item, index) => ({
+                documentId: doc.id,
+                description: item.description,
+                quantity: item.quantity,
+                unitPriceMinor: item.unitPriceMinor,
+                sortOrder: index,
+              }))
+            );
+          }
+          await syncInvoiceStatus(tx, doc.id);
+        });
 
         await audit(db, workspace.id, userId, "document.update", "document", doc.id, {
           before: { subtotalMinor: doc.subtotalMinor, totalMinor: doc.totalMinor, clientId: doc.clientId },
@@ -2558,3 +2632,37 @@ export async function syncInvoiceStatus(db: Pick<Db, "select" | "update">, docum
 }
 
 export { EXPENSE_CATEGORIES };
+
+/**
+ * Guards a payment row against the invoice it settles. Returns the invoice so callers can
+ * inherit its client and project. A paid invoice may be edited upward, never below what
+ * has already been received.
+ */
+async function assertInvoicePayment(
+  db: Db,
+  workspaceId: number,
+  invoiceId: number,
+  amountMinor: number,
+  status: string,
+  excludeTransactionId?: number
+) {
+  const [doc] = await db
+    .select()
+    .from(documents)
+    .where(and(eq(documents.id, invoiceId), eq(documents.workspaceId, workspaceId)))
+    .limit(1);
+  if (!doc) throw new TRPCError({ code: "BAD_REQUEST", message: "Invoice not found in this workspace" });
+  if (doc.type !== "invoice") {
+    throw new TRPCError({ code: "BAD_REQUEST", message: "Payments can only be applied to invoices" });
+  }
+  if (doc.status === "void") throw new TRPCError({ code: "BAD_REQUEST", message: `${doc.number} is void` });
+  if (status !== "received") return doc;
+  const rows = await db.select().from(transactions).where(eq(transactions.invoiceId, doc.id));
+  const paidMinor = receivedIncome(rows.filter(row => row.id !== excludeTransactionId)).reduce(
+    (sum, row) => sum + row.amountMinor,
+    0
+  );
+  const problem = paymentProblem(doc.number, doc.totalMinor, paidMinor, amountMinor);
+  if (problem) throw new TRPCError(problem);
+  return doc;
+}
