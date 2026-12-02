@@ -9,6 +9,7 @@ import { registerIntegrationRoutes } from "../integrations";
 import { registerResearchRoutes } from "../research";
 import { registerMessageRoutes } from "../messages";
 import { registerBkmAlertRoutes } from "../bkmAlerts";
+import { getSharedWorkspace } from "../workspace";
 
 /**
  * Every HTTP route the application serves, without a port listener and without
@@ -35,6 +36,22 @@ export function createApp() {
   app.get("/api/health", (_req, res) => res.json({ status: "ok" }));
   app.get("/api/platform/config.js", (_req, res) => {
     res.set("Cache-Control", "no-store").type("application/javascript").send(publicPlatformScript());
+  });
+  // The workspace logo is stored as a data URL. Serving it as an image keeps a few hundred
+  // kilobytes out of every session response and lets the browser cache it.
+  app.get("/api/branding/logo", async (_req, res) => {
+    try {
+      const workspace = await getSharedWorkspace();
+      const match = /^data:(image\/[a-z0-9.+-]+);base64,(.+)$/i.exec(workspace?.logoUrl ?? "");
+      if (!match) {
+        res.status(404).end();
+        return;
+      }
+      res.set("Cache-Control", "public, max-age=3600").type(match[1]).send(Buffer.from(match[2], "base64"));
+    } catch (error) {
+      console.warn("[branding] logo could not be served", error);
+      res.status(500).end();
+    }
   });
   // BKM watches itself and reports problems here (shared-secret header).
   registerBkmAlertRoutes(app);

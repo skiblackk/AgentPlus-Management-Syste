@@ -1,19 +1,30 @@
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import { Plus, Search, UserX } from "lucide-react";
+import { toast } from "sonner";
 import { trpc } from "@/lib/trpc";
 import { Badge, Button, Card, Empty, Field, Input, Loading, Modal, Select, StatusBadge } from "../ui";
+
+const NEW_PERSON = "__new";
+
+const emptyForm = () => ({
+  userId: "",
+  name: "",
+  email: "",
+  employeeCode: "",
+  phone: "",
+  departmentId: "",
+  jobTitle: "",
+  reportingManagerUserId: "",
+  dateJoined: "",
+  employmentStatus: "active",
+});
 
 export default function Employees() {
   const utils = trpc.useUtils();
   const session = trpc.business.session.useQuery();
-  const employees = trpc.employees.list.useQuery({ search: "" });
   const departments = trpc.departments.list.useQuery();
-  const team = trpc.business.team.list.useQuery();
+  const members = trpc.employees.members.useQuery();
   const managers = trpc.employees.eligibleManagers.useQuery();
-
-  const create = trpc.employees.create.useMutation({ onSuccess: () => void employees.refetch() });
-  const update = trpc.employees.update.useMutation({ onSuccess: () => void employees.refetch() });
-  const deactivate = trpc.employees.deactivate.useMutation({ onSuccess: () => void employees.refetch() });
 
   const [search, setSearch] = useState("");
   const [deptFilter, setDeptFilter] = useState("");
@@ -21,14 +32,52 @@ export default function Employees() {
   const [creating, setCreating] = useState(false);
   const [editing, setEditing] = useState<any>(null);
 
-  const [form, setForm] = useState<any>({ userId: "", employeeCode: "", phone: "", departmentId: "", jobTitle: "", reportingManagerUserId: "", dateJoined: "", employmentStatus: "active" });
+  const [form, setForm] = useState<any>(emptyForm());
 
-  const resetForm = () => setForm({ userId: "", employeeCode: "", phone: "", departmentId: "", jobTitle: "", reportingManagerUserId: "", dateJoined: "", employmentStatus: "active" });
+  const resetForm = () => setForm(emptyForm());
+
+  const list = trpc.employees.list.useQuery({
+    search: search || undefined,
+    departmentId: deptFilter ? Number(deptFilter) : undefined,
+    status: (statusFilter || undefined) as any,
+  });
+
+  const refresh = async () => {
+    await Promise.all([
+      utils.employees.list.invalidate(),
+      utils.employees.members.invalidate(),
+      utils.business.dashboard.invalidate(),
+    ]);
+  };
+
+  const create = trpc.employees.create.useMutation({
+    onSuccess: async () => {
+      toast.success("Employee added");
+      await refresh();
+    },
+    onError: error => toast.error(error.message),
+  });
+  const update = trpc.employees.update.useMutation({
+    onSuccess: async () => {
+      toast.success("Employee updated");
+      await refresh();
+    },
+    onError: error => toast.error(error.message),
+  });
+  const deactivate = trpc.employees.deactivate.useMutation({
+    onSuccess: async () => {
+      toast.success("Employee deactivated");
+      await refresh();
+    },
+    onError: error => toast.error(error.message),
+  });
 
   const openCreate = () => { resetForm(); setCreating(true); };
   const openEdit = (e: any) => {
     setForm({
-      userId: e.userId,
+      userId: String(e.userId),
+      name: "",
+      email: "",
       employeeCode: e.employeeCode ?? "",
       phone: e.phone ?? "",
       departmentId: e.departmentId ? String(e.departmentId) : "",
@@ -40,18 +89,14 @@ export default function Employees() {
     setEditing(e);
   };
 
-  const q = trpc.employees.list.useQuery({
-    search: search || undefined,
-    departmentId: deptFilter ? Number(deptFilter) : undefined,
-    status: (statusFilter || undefined) as any,
-  });
-
-  const rows = q.data ?? [];
+  const rows = list.data ?? [];
 
   const submitCreate = async () => {
-    if (!form.userId) return;
-    await create.mutateAsync({
-      userId: Number(form.userId),
+    if (!form.userId) {
+      toast.error("Choose an existing member, or add someone new");
+      return;
+    }
+    const details = {
       employeeCode: form.employeeCode || null,
       phone: form.phone || null,
       departmentId: form.departmentId ? Number(form.departmentId) : null,
@@ -59,28 +104,47 @@ export default function Employees() {
       reportingManagerUserId: form.reportingManagerUserId ? Number(form.reportingManagerUserId) : null,
       dateJoined: form.dateJoined || null,
       employmentStatus: form.employmentStatus,
-    });
-    setCreating(false);
-    resetForm();
+    };
+    try {
+      if (form.userId === NEW_PERSON) {
+        if (!form.name.trim() || !form.email.trim()) {
+          toast.error("Enter the new employee's name and email");
+          return;
+        }
+        await create.mutateAsync({ ...details, name: form.name.trim(), email: form.email.trim() });
+      } else {
+        await create.mutateAsync({ ...details, userId: Number(form.userId) });
+      }
+      setCreating(false);
+      resetForm();
+    } catch {
+      // The mutation's onError already showed the reason.
+    }
   };
 
   const submitEdit = async () => {
     if (!editing) return;
-    await update.mutateAsync({
-      id: editing.id,
-      employeeCode: form.employeeCode || null,
-      phone: form.phone || null,
-      departmentId: form.departmentId ? Number(form.departmentId) : null,
-      jobTitle: form.jobTitle || null,
-      reportingManagerUserId: form.reportingManagerUserId ? Number(form.reportingManagerUserId) : null,
-      dateJoined: form.dateJoined || null,
-      employmentStatus: form.employmentStatus,
-    });
-    setEditing(null);
-    resetForm();
+    try {
+      await update.mutateAsync({
+        id: editing.id,
+        employeeCode: form.employeeCode || null,
+        phone: form.phone || null,
+        departmentId: form.departmentId ? Number(form.departmentId) : null,
+        jobTitle: form.jobTitle || null,
+        reportingManagerUserId: form.reportingManagerUserId ? Number(form.reportingManagerUserId) : null,
+        dateJoined: form.dateJoined || null,
+        employmentStatus: form.employmentStatus,
+      });
+      setEditing(null);
+      resetForm();
+    } catch {
+      // The mutation's onError already showed the reason.
+    }
   };
 
-  const canManage = session.data?.permissions?.employees && (session.data.role === "owner" || session.data.role === "admin");
+  const role = session.data?.role;
+  // Employees is view-only for managers; only the owner and administrators change records.
+  const canManage = Boolean(session.data?.permissions?.employees) && (role === "owner" || role === "admin");
 
   return (
     <div className="bx-page">
@@ -114,9 +178,13 @@ export default function Employees() {
         </div>
       </Card>
 
-      {q.isLoading && <Loading label="Loading employees" />}
-      {!q.isLoading && rows.length === 0 && (
-        <Empty title="No employees found" description="Add an employee profile to get started." />
+      {list.isLoading && <Loading label="Loading employees" />}
+      {!list.isLoading && rows.length === 0 && (
+        <Empty
+          title="No employees found"
+          description={canManage ? "Add an employee profile to get started." : "Managers have view-only access. Ask the owner or an administrator to add employee profiles."}
+          action={canManage ? <Button variant="primary" icon={<Plus size={14} />} onClick={openCreate}>Add employee</Button> : undefined}
+        />
       )}
 
       {rows.length > 0 && (
@@ -136,7 +204,7 @@ export default function Employees() {
                       {canManage && (
                         <div style={{ display: "flex", gap: 6 }}>
                           <Button size="sm" onClick={() => openEdit(e)}>Edit</Button>
-                          {e.employmentStatus !== "inactive" && <Button size="sm" variant="danger" icon={<UserX size={12} />} onClick={() => { if (confirm("Deactivate?")) void deactivate.mutateAsync({ id: e.id }); }}>Deactivate</Button>}
+                          {e.employmentStatus !== "inactive" && <Button size="sm" variant="danger" icon={<UserX size={12} />} onClick={() => { if (confirm("Deactivate?")) void deactivate.mutateAsync({ id: e.id }).catch(() => {}); }}>Deactivate</Button>}
                         </div>
                       )}
                     </td>
@@ -150,12 +218,22 @@ export default function Employees() {
 
       {creating && (
         <Modal title="Add employee" onClose={() => { setCreating(false); resetForm(); }} wide footer={<><Button onClick={() => { setCreating(false); resetForm(); }}>Cancel</Button><Button variant="primary" loading={create.isPending} onClick={() => void submitCreate()}>Add</Button></>}>
-          <Field label="User (workspace member)">
+          <Field label="Who is this employee?">
             <Select value={form.userId} onChange={e => setForm({ ...form, userId: e.target.value })}>
-              <option value="">Select member…</option>
-              {(team.data ?? []).map((m: any) => <option key={m.userId ?? m.id} value={m.userId ?? m.id}>{m.name ?? m.email} · {m.role}</option>)}
+              <option value="">Select…</option>
+              <option value={NEW_PERSON}>＋ Someone new (add by name and email)</option>
+              {(members.data ?? []).map((m: any) => <option key={m.userId} value={m.userId}>{m.name} · {m.role}</option>)}
             </Select>
           </Field>
+          {form.userId === NEW_PERSON && (
+            <>
+              <Field label="Full name"><Input value={form.name} onChange={e => setForm({ ...form, name: e.target.value })} placeholder="e.g. Mary Wanjiku" /></Field>
+              <Field label="Work email"><Input type="email" value={form.email} onChange={e => setForm({ ...form, email: e.target.value })} placeholder="name@company.com" /></Field>
+              <p className="bx-muted" style={{ marginTop: -6, marginBottom: 10, fontSize: 12 }}>
+                They join the workspace as staff and can sign in later with this email, keeping this profile.
+              </p>
+            </>
+          )}
           <Field label="Employee code"><Input value={form.employeeCode} onChange={e => setForm({ ...form, employeeCode: e.target.value })} /></Field>
           <Field label="Phone"><Input value={form.phone} onChange={e => setForm({ ...form, phone: e.target.value })} /></Field>
           <Field label="Job title"><Input value={form.jobTitle} onChange={e => setForm({ ...form, jobTitle: e.target.value })} /></Field>

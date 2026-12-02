@@ -21,7 +21,7 @@ import {
   workspaces,
 } from "../drizzle/schema";
 import { renderDocumentPdf } from "./documentsPdf";
-import { ensureWorkspace } from "./workspace";
+import { ensureWorkspace, forgetWorkspaceCache } from "./workspace";
 import { protectedProcedure, publicProcedure, router } from "./_core/trpc";
 import { ENV } from "./_core/env";
 import { sendNotification, setVapidDetails } from "web-push";
@@ -250,6 +250,9 @@ function assertEstimateRange(priceMinor: number, priceMaxMinor: number | null | 
 /* ------------------------------------------------------------------ */
 
 /** Resolve the shared workspace and the caller's role. Roles are assigned once, never re-derived per request. */
+const priceListReady = new Map<number, number>();
+const PRICE_LIST_TTL_MS = 5 * 60 * 1000;
+
 export async function actor(ctx: TrpcContext) {
   const { db, workspace } = await ensureWorkspace(ctx.user!.id);
   const userId = ctx.user!.id;
@@ -258,8 +261,13 @@ export async function actor(ctx: TrpcContext) {
     .from(workspaceMembers)
     .where(and(eq(workspaceMembers.workspaceId, workspace.id), eq(workspaceMembers.userId, userId)))
     .limit(1);
-  if (!me) throw new TRPCError({ code: "FORBIDDEN", message: "Workspace access denied" });
-  await ensurePriceList(db, workspace.id);
+      if (!me) throw new TRPCError({ code: "FORBIDDEN", message: "Workspace access denied" });
+  // The catalogue is settled on first use; re-reading it on every request is wasted latency.
+  const pricedAt = priceListReady.get(workspace.id);
+  if (!pricedAt || Date.now() - pricedAt > PRICE_LIST_TTL_MS) {
+    await ensurePriceList(db, workspace.id);
+    priceListReady.set(workspace.id, Date.now());
+  }
   return {
     db,
     workspace,
@@ -286,6 +294,18 @@ type Db = Awaited<ReturnType<typeof actor>>["db"];
  * Keeps the catalogue on the published price list: adds missing plans, fills prices into untouched
  * placeholders, and retires the old zero-price placeholders nothing references. Safe to run per request.
  */
+/**
+ * The stored logo is a data URL of a few hundred kilobytes. Sending it with every session call
+ * made the app slow to start, especially on a phone, so it is served as a cached image instead.
+ */
+function logoHref(workspace: { logoUrl: string | null; updatedAt: Date }): string | null {
+  const raw = workspace.logoUrl;
+  if (!raw) return null;
+  if (!raw.startsWith("data:")) return raw;
+  // Timestamps are second-precision, so the size goes in too: a replaced logo never reuses a URL.
+  return `/api/branding/logo?v=${Math.floor(workspace.updatedAt.getTime() / 1000)}-${raw.length.toString(36)}`;
+}
+
 async function ensurePriceList(db: Db, workspaceId: number) {
   const rows = await db.select().from(services).where(eq(services.workspaceId, workspaceId));
   const byName = new Map(rows.map(row => [row.name.toLowerCase(), row]));
@@ -397,10 +417,31 @@ export async function notify(
     link,
   });
 
-  // Best-effort web push so a phone is reached even when the app is closed.
-  void sendPushForNotification(db, workspaceId, title, body, link, options).catch(error =>
-    console.warn("[push] notification push failed", error)
-  );
+  // Web push so a phone is reached even when the app is closed. This has to be awaited:
+  // serverless functions are frozen once the response is sent, so a fire-and-forget send
+  // could be dropped and the alert only show up on the next inbox poll minutes later.
+  try {
+    await withTimeout(sendPushForNotification(db, workspaceId, title, body, link, options), PUSH_TIMEOUT_MS);
+  } catch (error) {
+    console.warn("[push] notification push failed", error);
+  }
+}
+
+const PUSH_TIMEOUT_MS = 8000;
+
+/** Waits for the push, but never lets an unreachable push service hold the request open. */
+async function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T | null> {
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<null>(resolve => {
+        timer = setTimeout(() => resolve(null), ms);
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
 }
 
 async function sendPushForNotification(
@@ -563,7 +604,7 @@ export const businessRouter = router({
         id: workspace.id,
         name: workspace.name,
         websiteUrl: workspace.websiteUrl,
-        logoUrl: workspace.logoUrl ?? null,
+        logoUrl: logoHref(workspace),
       },
       role,
       title,
@@ -592,6 +633,7 @@ export const businessRouter = router({
         }
         if (Object.keys(patch).length === 0) return { ok: true };
         await db.update(workspaces).set(patch).where(eq(workspaces.id, workspace.id));
+        forgetWorkspaceCache();
         await audit(db, workspace.id, userId, "workspace.update", "workspace", workspace.id, {
           fields: Object.keys(patch),
           logoChanged: input.logoUrl !== undefined,
@@ -2275,7 +2317,7 @@ export const businessRouter = router({
           id: workspace.id,
           name: workspace.name,
           websiteUrl: workspace.websiteUrl,
-          logoUrl: workspace.logoUrl ?? null,
+          logoUrl: logoHref(workspace),
         },
         role,
         money: {

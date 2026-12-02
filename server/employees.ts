@@ -1,5 +1,6 @@
 import { TRPCError } from "@trpc/server";
-import { and, asc, desc, eq, like, or } from "drizzle-orm";
+import { randomBytes } from "node:crypto";
+import { and, asc, eq } from "drizzle-orm";
 import { z } from "zod";
 import {
   EMPLOYMENT_STATUSES,
@@ -21,12 +22,21 @@ async function employeesActor(ctx: TrpcContext) {
   return membership;
 }
 
-function isAdmin(role: string): boolean {
+/** Only the owner and administrators change employee records. Managers have view-only access. */
+function canManageEmployees(role: string): boolean {
   return role === "owner" || role === "admin";
 }
 
+function manageDenied(action: "add" | "edit" | "deactivate") {
+  return new TRPCError({
+    code: "FORBIDDEN",
+    message: `Only the owner or an administrator can ${action} employees. Managers have view-only access.`,
+  });
+}
+
 const intId = z.number().int().positive();
-const optionalDate = z.string().regex(/^\\d{4}-\\d{2}-\\d{2}$/).optional().nullable();
+const optionalDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().nullable();
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
 export const employeesRouter = router({
   list: protectedProcedure
@@ -90,10 +100,36 @@ export const employeesRouter = router({
       };
     }),
 
+  /** Workspace members this person can link an employee profile to. Readable with employees access only. */
+  members: protectedProcedure.query(async ({ ctx }) => {
+    const { db, workspace } = await employeesActor(ctx);
+    const rows = await db
+      .select({ member: workspaceMembers, user: users })
+      .from(workspaceMembers)
+      .innerJoin(users, eq(users.id, workspaceMembers.userId))
+      .where(eq(workspaceMembers.workspaceId, workspace.id))
+      .orderBy(asc(users.name));
+    return rows.map(row => ({
+      userId: row.user.id,
+      name: row.user.name ?? row.user.email ?? "Member",
+      email: row.user.email,
+      role: row.member.role,
+    }));
+  }),
+
   create: protectedProcedure
     .input(
       z.object({
-        userId: intId,
+        /** Link an existing workspace member… */
+        userId: intId.optional(),
+        /** …or name a new person, who joins the workspace with this email. */
+        name: z.string().trim().min(2).max(120).optional(),
+        email: z
+          .string()
+          .trim()
+          .max(320)
+          .refine(value => EMAIL_PATTERN.test(value), "Enter a valid email address")
+          .optional(),
         employeeCode: z.string().trim().max(40).optional().nullable(),
         phone: z.string().trim().max(40).optional().nullable(),
         photoUrl: z.string().max(2_000_000).optional().nullable(),
@@ -106,25 +142,60 @@ export const employeesRouter = router({
     )
     .mutation(async ({ ctx, input }) => {
       const { db, workspace, userId, role } = await employeesActor(ctx);
-      if (!isAdmin(role)) {
-        throw new TRPCError({ code: "FORBIDDEN", message: "Only administrators can add employees." });
+      if (!canManageEmployees(role)) {
+        throw manageDenied("add");
       }
-      // Ensure the user is a member of this workspace.
-      const [member] = await db
-        .select()
-        .from(workspaceMembers)
-        .where(and(eq(workspaceMembers.workspaceId, workspace.id), eq(workspaceMembers.userId, input.userId)))
-        .limit(1);
-      if (!member) {
-        throw new TRPCError({ code: "BAD_REQUEST", message: "That user is not a member of this workspace." });
+
+      let targetUserId: number;
+      if (input.userId) {
+        const [member] = await db
+          .select()
+          .from(workspaceMembers)
+          .where(and(eq(workspaceMembers.workspaceId, workspace.id), eq(workspaceMembers.userId, input.userId)))
+          .limit(1);
+        if (!member) {
+          throw new TRPCError({ code: "BAD_REQUEST", message: "That user is not a member of this workspace." });
+        }
+        targetUserId = input.userId;
+      } else {
+        if (!input.name || !input.email) {
+          throw new TRPCError({ code: "BAD_REQUEST", message: "Choose a workspace member, or enter the new employee's name and email." });
+        }
+        const email = input.email.trim().toLowerCase();
+        const [existingUser] = await db.select({ id: users.id }).from(users).where(eq(users.email, email)).limit(1);
+        if (existingUser) {
+          targetUserId = existingUser.id;
+        } else {
+          try {
+            const created = await db.insert(users).values({
+              openId: `acct_${randomBytes(16).toString("hex")}`,
+              name: input.name.trim(),
+              email,
+              loginMethod: "email",
+              role: "user",
+            });
+            targetUserId = Number(created[0].insertId);
+          } catch {
+            // A concurrent request took the email first; link that account instead.
+            const [raced] = await db.select({ id: users.id }).from(users).where(eq(users.email, email)).limit(1);
+            if (!raced) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "That employee could not be created." });
+            targetUserId = raced.id;
+          }
+        }
+        // Enroll them in the workspace so their profile, tasks and messages resolve.
+        await db
+          .insert(workspaceMembers)
+          .values({ workspaceId: workspace.id, userId: targetUserId, role: "staff" })
+          .onDuplicateKeyUpdate({ set: { userId: targetUserId } });
       }
+
       const [existing] = await db
         .select({ id: employeeProfiles.id })
         .from(employeeProfiles)
-        .where(and(eq(employeeProfiles.workspaceId, workspace.id), eq(employeeProfiles.userId, input.userId)))
+        .where(and(eq(employeeProfiles.workspaceId, workspace.id), eq(employeeProfiles.userId, targetUserId)))
         .limit(1);
       if (existing) {
-        throw new TRPCError({ code: "CONFLICT", message: "An employee profile already exists for this user." });
+        throw new TRPCError({ code: "CONFLICT", message: "An employee profile already exists for this person." });
       }
       if (input.employeeCode) {
         const [dup] = await db
@@ -136,7 +207,7 @@ export const employeesRouter = router({
       }
       const result = await db.insert(employeeProfiles).values({
         workspaceId: workspace.id,
-        userId: input.userId,
+        userId: targetUserId,
         employeeCode: input.employeeCode ?? null,
         phone: input.phone ?? null,
         photoUrl: input.photoUrl ?? null,
@@ -148,7 +219,7 @@ export const employeesRouter = router({
       });
       const id = Number(result[0].insertId);
       await logActivity(db, workspace.id, userId, "employee.create", `Added employee profile #${id}`, { entityType: "employee", entityId: id });
-      await audit(db, workspace.id, userId, "employee.create", "employee", id, { userId: input.userId });
+      await audit(db, workspace.id, userId, "employee.create", "employee", id, { userId: targetUserId });
       return { id };
     }),
 
@@ -168,8 +239,8 @@ export const employeesRouter = router({
     )
     .mutation(async ({ ctx, input }) => {
       const { db, workspace, userId, role } = await employeesActor(ctx);
-      if (!isAdmin(role)) {
-        throw new TRPCError({ code: "FORBIDDEN", message: "Only administrators can edit employees." });
+      if (!canManageEmployees(role)) {
+        throw manageDenied("edit");
       }
       const [profile] = await db
         .select()
@@ -206,8 +277,8 @@ export const employeesRouter = router({
     .input(z.object({ id: intId }))
     .mutation(async ({ ctx, input }) => {
       const { db, workspace, userId, role } = await employeesActor(ctx);
-      if (!isAdmin(role)) {
-        throw new TRPCError({ code: "FORBIDDEN", message: "Only administrators can deactivate employees." });
+      if (!canManageEmployees(role)) {
+        throw manageDenied("deactivate");
       }
       const [profile] = await db
         .select()
