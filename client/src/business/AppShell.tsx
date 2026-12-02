@@ -143,16 +143,10 @@ export default function AppShell({ children }: { children: ReactNode }) {
   const [profileOpen, setProfileOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
-  // Navigation groups work as dropdowns; only the group you are using stays open at first.
+  // Navigation groups work as an accordion: the section you are in is the one that is open.
   const [openGroups, setOpenGroups] = useState<Record<string, boolean>>(() => {
-    if (typeof window === "undefined") return { Workspace: true };
-    try {
-      const stored = window.localStorage.getItem("agentplus.nav.groups");
-      if (stored) return JSON.parse(stored) as Record<string, boolean>;
-    } catch {
-      // Preferences are optional.
-    }
-    return { Workspace: true };
+    const active = NAV.find(entry => entry.items.some(item => location === item.href || location.startsWith(`${item.href}/`)));
+    return active ? { [active.label]: true } : { Workspace: true };
   });
   const [query, setQuery] = useState("");
   const [logoBusy, setLogoBusy] = useState(false);
@@ -190,19 +184,11 @@ export default function AppShell({ children }: { children: ReactNode }) {
     setMenuOpen(false);
   }, [location]);
 
-  useEffect(() => {
-    try {
-      window.localStorage.setItem("agentplus.nav.groups", JSON.stringify(openGroups));
-    } catch {
-      // Preferences are optional.
-    }
-  }, [openGroups]);
-
-  // The page you open decides which dropdown is expanded.
+  // Opening a page expands its section and folds the others away, so the menu stays short.
   useEffect(() => {
     const group = NAV.find(entry => entry.items.some(item => location === item.href || location.startsWith(`${item.href}/`)));
     if (!group) return;
-    setOpenGroups(current => (current[group.label] ? current : { ...current, [group.label]: true }));
+    setOpenGroups(current => (current[group.label] ? current : { [group.label]: true }));
   }, [location]);
 
   const permissions = session.data?.permissions;
