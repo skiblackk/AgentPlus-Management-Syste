@@ -105,6 +105,11 @@ Fixed: placeholder example is “Acme Traders Ltd”, “+254 712 345 678”, �
 | `client/src/business/format.ts` | Nairobi `todayIso()`, `en-GB` date rendering. |
 | `client/src/business/pages/Clients.tsx` | Kenya-appropriate placeholders; CSV money columns only for finance roles. |
 | `client/src/business/pages/Documents.tsx` | Truthful default payment instruction; “Tax / VAT %”. |
+| `server/clientFinance.ts` *(new)* | Pure finance-visibility and client-redaction helpers used by `clients.get`. |
+| `server/financeRules.ts` *(new)* | Pure invoice balance and overpayment rule used by `recordPayment`. |
+| `server/teamRules.ts` *(new)* | Pure role-change and module-access rules used by `team.update` / `team.access`. |
+| `server/clientFinance.test.ts`, `server/financeRules.test.ts`, `server/teamRules.test.ts` *(new)* | Regression tests for the three rules above. |
+| `client/src/business/pages/Reports.tsx`, `Dashboard.tsx`, `ClientDetail.tsx` | Remaining Singapore (`en-SG`) timestamps rendered in `en-GB`. |
 
 No migration, no new dependency, no environment variable, no schema change.
 
@@ -115,7 +120,7 @@ No migration, no new dependency, no environment variable, no schema change.
 | Check | Command | Result |
 | --- | --- | --- |
 | Types | `node node_modules/typescript/bin/tsc --noEmit` | **exit 0** |
-| Tests | `node node_modules/vitest/vitest.mjs run` | **7 files, 38 tests passed** (31 existing + 7 new) |
+| Tests | `node node_modules/vitest/vitest.mjs run` | **10 files, 56 tests passed** (31 existing + 25 new) |
 | Client build | `node node_modules/vite/bin/vite.js build` | **exit 0** (existing >500 kB chunk warning) |
 | Server bundle | `esbuild server/_core/index.ts --platform=node --packages=external --bundle --format=esm --outdir=dist` | **exit 0**, `dist/index.js` 375.0 kB |
 
@@ -133,7 +138,16 @@ Permission boundaries (temporary role swap, restored afterwards):
 
 - `project_manager`: `clients.get` → `canSeeFinance:false`, `transactions:[]`, `documents:[]`, project `budgetMinor:0`;
 - `admin` demoting an owner → `403 Only an owner can change another owner's role`;
-- `admin` narrowing an owner's modules → `400 Owners always keep full access`.
+- `admin` narrowing an owner's modules → `400 Owners always keep full access`;
+- demoting the last owner → `400 The workspace needs at least one owner`.
+
+Automated regression coverage for the server rules (no database needed, so it runs in CI on every commit):
+
+| Suite | Locks down |
+| --- | --- |
+| `server/clientFinance.test.ts` | Owner/admin/finance see client money, project_manager/staff do not; per-member grants and revocations are honoured; an owner cannot be narrowed; a redacted profile contains no invoices, payments, balances or project budgets. |
+| `server/financeRules.test.ts` | A payment may equal the balance but not exceed it; a settled invoice refuses further payments; the message names the exact amount owed; an overpaid invoice never reports a negative balance. |
+| `server/teamRules.test.ts` | Only an owner may grant owner access; an admin cannot demote an owner even when a second owner exists; the last owner cannot be demoted; titles and ordinary role changes pass; an owner's modules cannot be narrowed; an admin cannot cut off another admin; a member cannot remove their own team access. |
 
 Cleanup verified: temporary invoice, items, payments, activity and notification rows deleted; documents are `INV-2026-003` and `INV-2026-006`, 2 transactions, 1 user.
 
@@ -158,7 +172,7 @@ Cleanup verified: temporary invoice, items, payments, activity and notification 
 ## 7. Unresolved risks and ranked backlog
 
 1. **Financial reporting is single-currency in practice.** `documents`/`transactions` carry a currency, but every write path forces USD and totals sum `amountMinor` across rows regardless of currency. Decide: enforce USD, or introduce an explicit FX snapshot per transaction (never reinterpret history).
-2. **No database-backed automated tests.** The permission fixes were proven with scripted HTTP checks, not committed tests. Add a Vitest harness against a disposable MySQL schema so `clients.get` gating, overpayment and owner protection stay regression-tested in CI.
+2. **The rules are unit-tested; the wiring is not.** `clientFinance`, `financeRules` and `teamRules` are covered by committed tests, but the tRPC procedures that call them still need a Vitest harness against a disposable MySQL schema to catch a procedure that stops calling them.
 3. **Invoice status is only partly automatic.** `overdue` is never written by the server (it is derived in the UI from `dueDate`); a scheduled job should settle `sent → overdue` so exports and emails agree with the screen.
 4. **Role-change audit is thin.** `team.update` records before/after, but there is no member-facing notice; a demotion takes effect silently on that member's next request.
 5. **Large client bundle** (>500 kB) from the chart/UI dependencies; add route-level code splitting.

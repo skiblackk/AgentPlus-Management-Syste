@@ -29,6 +29,9 @@ import type { TrpcContext } from "./_core/context";
 import { MODULES, effectiveAccess, has, isModuleKey, withOverride, type Access } from "./access";
 import { businessToday } from "./businessDate";
 import { nextInvoiceStatus } from "./invoiceStatus";
+import { clientFinanceVisible, redactClientDetail } from "./clientFinance";
+import { paymentProblem } from "./financeRules";
+import { accessChangeProblem, roleChangeProblem } from "./teamRules";
 
 /* ------------------------------------------------------------------ */
 /* Roles and permissions                                               */
@@ -825,29 +828,27 @@ export const businessRouter = router({
       ]);
       // Money is withheld from the response itself, not hidden in the browser: a project
       // manager with CRM access must not receive invoices and payments they cannot see.
-      const canFinance = has(access, "finance");
+      const canFinance = clientFinanceVisible(access);
       const paid = paidByDocument(txRows);
       return {
         client,
         notes,
-        projects: canFinance ? projectRows : projectRows.map(project => ({ ...project, budgetMinor: 0 })),
-        transactions: canFinance ? txRows : [],
-        documents: canFinance
-          ? docRows.map(doc => ({
-              ...doc,
-              paidMinor: paid.get(doc.id) ?? 0,
-              balanceMinor: Math.max(0, doc.totalMinor - (paid.get(doc.id) ?? 0)),
-            }))
-          : [],
-        totals: {
-          receivedMinor: canFinance ? receivedIncome(txRows).reduce((t, tx) => t + tx.amountMinor, 0) : 0,
-          outstandingMinor: canFinance
-            ? openInvoices(docRows).reduce(
-                (t, doc) => t + Math.max(0, doc.totalMinor - (paid.get(doc.id) ?? 0)),
-                0
-              )
-            : 0,
-        },
+        ...redactClientDetail(canFinance, {
+          projects: projectRows,
+          transactions: txRows,
+          documents: docRows.map(doc => ({
+            ...doc,
+            paidMinor: paid.get(doc.id) ?? 0,
+            balanceMinor: Math.max(0, doc.totalMinor - (paid.get(doc.id) ?? 0)),
+          })),
+          totals: {
+            receivedMinor: receivedIncome(txRows).reduce((t, tx) => t + tx.amountMinor, 0),
+            outstandingMinor: openInvoices(docRows).reduce(
+              (t, doc) => t + Math.max(0, doc.totalMinor - (paid.get(doc.id) ?? 0)),
+              0
+            ),
+          },
+        }),
         canSeeFinance: canFinance,
       };
     }),
@@ -2052,19 +2053,8 @@ export const businessRouter = router({
         // accepted silently and inflated revenue beyond the invoice total.
         const paidRows = await db.select().from(transactions).where(eq(transactions.invoiceId, doc.id));
         const paidMinor = receivedIncome(paidRows).reduce((total, tx) => total + tx.amountMinor, 0);
-        const balanceMinor = Math.max(0, doc.totalMinor - paidMinor);
-        if (balanceMinor === 0) {
-          throw new TRPCError({
-            code: "BAD_REQUEST",
-            message: `${doc.number} is already fully paid (USD ${(doc.totalMinor / 100).toFixed(2)}).`,
-          });
-        }
-        if (input.amountMinor > balanceMinor) {
-          throw new TRPCError({
-            code: "BAD_REQUEST",
-            message: `That is more than the outstanding balance of USD ${(balanceMinor / 100).toFixed(2)} on ${doc.number}.`,
-          });
-        }
+        const problem = paymentProblem(doc.number, doc.totalMinor, paidMinor, input.amountMinor);
+        if (problem) throw new TRPCError(problem);
         // The payment row and the invoice status it drives must commit together, or a
         // partial write could leave money recorded against a document still marked sent.
         const paymentId = await db.transaction(async tx => {
@@ -2259,16 +2249,15 @@ export const businessRouter = router({
           .where(and(eq(workspaceMembers.workspaceId, workspace.id), eq(workspaceMembers.userId, input.userId)))
           .limit(1);
         if (!target) throw new TRPCError({ code: "NOT_FOUND", message: "Team member not found" });
-        if (target.role === "owner") {
-          throw new TRPCError({ code: "BAD_REQUEST", message: "Owners always keep full access" });
-        }
-        // Administrators are peers: only an owner may narrow another administrator's modules.
-        if (target.role === "admin" && target.userId !== userId && role !== "owner") {
-          throw new TRPCError({ code: "FORBIDDEN", message: "Only an owner can change another administrator's access" });
-        }
-        if (target.userId === userId && input.module === "team" && !input.allowed) {
-          throw new TRPCError({ code: "BAD_REQUEST", message: "You cannot remove your own access to team settings" });
-        }
+        const problem = accessChangeProblem({
+          actorRole: role,
+          actorUserId: userId,
+          targetUserId: target.userId,
+          targetRole: target.role,
+          module: input.module,
+          allowed: input.allowed,
+        });
+        if (problem) throw new TRPCError(problem);
         const next = withOverride(target.access, input.module, input.allowed);
         await db.update(workspaceMembers).set({ access: next }).where(eq(workspaceMembers.id, target.id));
         await audit(db, workspace.id, userId, "team.access", "member", target.id, {
@@ -2288,26 +2277,23 @@ export const businessRouter = router({
       .mutation(async ({ ctx, input }) => {
         const { db, workspace, role, userId, access } = await actor(ctx);
         requireArea(access, "team");
-        if (input.role === "owner" && role !== "owner") {
-          throw new TRPCError({ code: "FORBIDDEN", message: "Only an owner can grant owner access" });
-        }
         const [target] = await db
           .select()
           .from(workspaceMembers)
           .where(and(eq(workspaceMembers.workspaceId, workspace.id), eq(workspaceMembers.userId, input.userId)))
           .limit(1);
         if (!target) throw new TRPCError({ code: "NOT_FOUND", message: "Team member not found" });
-        // An administrator must not be able to demote a co-owner; that is an owner decision.
-        if (target.role === "owner" && input.role && input.role !== "owner" && role !== "owner") {
-          throw new TRPCError({ code: "FORBIDDEN", message: "Only an owner can change another owner's role" });
-        }
-        if (target.role === "owner" && input.role && input.role !== "owner") {
-          const owners = await db
-            .select({ id: workspaceMembers.id })
-            .from(workspaceMembers)
-            .where(and(eq(workspaceMembers.workspaceId, workspace.id), eq(workspaceMembers.role, "owner")));
-          if (owners.length <= 1) throw new TRPCError({ code: "BAD_REQUEST", message: "The workspace needs at least one owner" });
-        }
+        const owners = await db
+          .select({ id: workspaceMembers.id })
+          .from(workspaceMembers)
+          .where(and(eq(workspaceMembers.workspaceId, workspace.id), eq(workspaceMembers.role, "owner")));
+        const problem = roleChangeProblem({
+          actorRole: role,
+          targetRole: target.role,
+          nextRole: input.role,
+          ownerCount: owners.length,
+        });
+        if (problem) throw new TRPCError(problem);
         const patch: Record<string, unknown> = {};
         if (input.role) patch.role = input.role;
         if (input.title !== undefined) patch.title = input.title;
