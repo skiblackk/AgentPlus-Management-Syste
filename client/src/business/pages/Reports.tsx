@@ -104,7 +104,7 @@ export default function Reports() {
             <span className="bx-print-brand-mark">{(workspace?.name || "A")[0].toUpperCase()}</span>
           )}
           <b>{workspace?.name || "AgentPlus"}</b>
-          <span>Generated {new Date().toLocaleString("en-SG", { dateStyle: "medium", timeStyle: "short" })}</span>
+          <span>Generated {new Date().toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" })}</span>
         </div>
         <h2>Business report</h2>
         <p>{periodLabel} · {shortDate(range.from)} – {shortDate(range.to)} · figures in USD</p>

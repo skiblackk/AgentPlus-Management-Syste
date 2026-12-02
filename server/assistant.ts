@@ -20,6 +20,7 @@ import {
 } from "../drizzle/schema";
 import { actor, can, syncInvoiceStatus } from "./business";
 import { has } from "./access";
+import { businessToday } from "./businessDate";
 
 /** The assistant has its own module switch, so an owner or admin can withdraw it per member. */
 async function assistantActor(ctx: Parameters<typeof actor>[0]) {
@@ -62,7 +63,7 @@ async function recentConversation(db: Db, workspaceId: number, userId: number) {
   return rows.reverse();
 }
 
-const today = (): string => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Singapore" }).format(new Date());
+const today = (): string => businessToday();
 const monthKey = (date: string) => date.slice(0, 7);
 
 /** Inclusive date bounds for the period named in the question. */

@@ -40,7 +40,7 @@ export default function Documents() {
     discount: "",
     taxPercent: "",
     notes: "",
-    paymentInstructions: "Bank transfer to AgentPlus Pte Ltd · UEN 202412345K · reference the invoice number.",
+    paymentInstructions: "Pay by bank transfer or M-Pesa and quote the invoice number as the reference.",
   });
   const [items, setItems] = useState<LineItem[]>([{ description: "", quantity: 1, unitPrice: "" }]);
   const [payment, setPayment] = useState({ amount: "", occurredOn: todayIso(), method: "Bank transfer", reference: "" });
@@ -318,7 +318,7 @@ export default function Documents() {
 
           <div className="bx-form-grid" style={{ marginTop: 12 }}>
             <Field label="Discount (USD)"><Input type="number" min="0" step="0.01" value={form.discount} onChange={event => setForm({ ...form, discount: event.target.value })} placeholder="0.00" /></Field>
-            <Field label="Tax / GST %"><Input type="number" min="0" max="100" value={form.taxPercent} onChange={event => setForm({ ...form, taxPercent: event.target.value })} placeholder="0" /></Field>
+            <Field label="Tax / VAT %"><Input type="number" min="0" max="100" value={form.taxPercent} onChange={event => setForm({ ...form, taxPercent: event.target.value })} placeholder="0" /></Field>
             <Field label="Notes" className="full"><Textarea value={form.notes} onChange={event => setForm({ ...form, notes: event.target.value })} placeholder="Scope, validity, terms…" /></Field>
             <Field label="Payment instructions" className="full"><Textarea value={form.paymentInstructions} onChange={event => setForm({ ...form, paymentInstructions: event.target.value })} /></Field>
           </div>

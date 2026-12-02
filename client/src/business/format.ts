@@ -29,8 +29,11 @@ export const compactMoney = (minor: number | null | undefined): string => {
   return `$${value.toFixed(0)}`;
 };
 
+/** The office is in Nairobi, so dates default to the East Africa business day. */
+export const BUSINESS_TIME_ZONE = "Africa/Nairobi";
+
 export const todayIso = (): string =>
-  new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Singapore" }).format(new Date());
+  new Intl.DateTimeFormat("en-CA", { timeZone: BUSINESS_TIME_ZONE }).format(new Date());
 
 export const monthStartIso = (): string => `${todayIso().slice(0, 7)}-01`;
 
@@ -40,12 +43,12 @@ export const shortDate = (iso: string | null | undefined): string => {
   if (!iso) return "—";
   const date = new Date(`${iso}T00:00:00`);
   if (Number.isNaN(date.getTime())) return iso;
-  return date.toLocaleDateString("en-SG", { day: "numeric", month: "short", year: "numeric" });
+  return date.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
 };
 
 export const monthLabel = (key: string): string => {
   const date = new Date(`${key}-01T00:00:00`);
-  return date.toLocaleDateString("en-SG", { month: "short", year: "2-digit" });
+  return date.toLocaleDateString("en-GB", { month: "short", year: "2-digit" });
 };
 
 export const relativeTime = (value: Date | string | null | undefined): string => {
@@ -59,7 +62,7 @@ export const relativeTime = (value: Date | string | null | undefined): string =>
   if (hours < 24) return `${hours}h ago`;
   const days = Math.round(hours / 24);
   if (days < 7) return `${days}d ago`;
-  return date.toLocaleDateString("en-SG", { day: "numeric", month: "short" });
+  return date.toLocaleDateString("en-GB", { day: "numeric", month: "short" });
 };
 
 export const initials = (name: string | null | undefined): string =>

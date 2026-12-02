@@ -47,8 +47,12 @@ export default function Clients() {
   }, [rows]);
 
   const exportCsv = () => {
+    // Money columns are only exported for members allowed to see finance.
     downloadCsv(`agentplus-clients-${new Date().toISOString().slice(0, 10)}.csv`, [
-      ["Client ID", "Name", "Company", "Email", "Phone", "Location", "Type", "Source", "Added", "Received (USD)", "Outstanding (USD)"],
+      [
+        "Client ID", "Name", "Company", "Email", "Phone", "Location", "Type", "Source", "Added",
+        ...(canSeeMoney ? ["Received (USD)", "Outstanding (USD)"] : []),
+      ],
       ...rows.map(row => [
         row.code,
         row.name,
@@ -59,8 +63,7 @@ export default function Clients() {
         row.type,
         row.source ?? "",
         row.createdAt.toISOString().slice(0, 10),
-        (row.receivedMinor / 100).toFixed(2),
-        (row.outstandingMinor / 100).toFixed(2),
+        ...(canSeeMoney ? [(row.receivedMinor / 100).toFixed(2), (row.outstandingMinor / 100).toFixed(2)] : []),
       ]),
     ]);
     toast.success("Client list exported");
@@ -191,7 +194,7 @@ export default function Clients() {
           }
         >
           <div className="bx-form-grid">
-            <Field label="Full name *" className="full"><Input value={form.name} onChange={event => setForm({ ...form, name: event.target.value })} placeholder="Acme Robotics Pte Ltd" /></Field>
+            <Field label="Full name *" className="full"><Input value={form.name} onChange={event => setForm({ ...form, name: event.target.value })} placeholder="Acme Traders Ltd" /></Field>
             <Field label="Company"><Input value={form.company} onChange={event => setForm({ ...form, company: event.target.value })} /></Field>
             <Field label="Client category">
               <Select value={form.type} onChange={event => setForm({ ...form, type: event.target.value })}>
@@ -199,8 +202,8 @@ export default function Clients() {
               </Select>
             </Field>
             <Field label="Email"><Input type="email" value={form.email} onChange={event => setForm({ ...form, email: event.target.value })} placeholder="ops@company.com" /></Field>
-            <Field label="Phone"><Input value={form.phone} onChange={event => setForm({ ...form, phone: event.target.value })} placeholder="+65 8123 4567" /></Field>
-            <Field label="Location"><Input value={form.location} onChange={event => setForm({ ...form, location: event.target.value })} placeholder="Singapore" /></Field>
+            <Field label="Phone"><Input value={form.phone} onChange={event => setForm({ ...form, phone: event.target.value })} placeholder="+254 712 345 678" /></Field>
+            <Field label="Location"><Input value={form.location} onChange={event => setForm({ ...form, location: event.target.value })} placeholder="Nairobi, Kenya" /></Field>
             <Field label="Source"><Input value={form.source} onChange={event => setForm({ ...form, source: event.target.value })} placeholder="Referral, website, outbound…" /></Field>
             <Field label="Notes" className="full"><Textarea value={form.notes} onChange={event => setForm({ ...form, notes: event.target.value })} placeholder="Context, needs, history…" /></Field>
           </div>

@@ -136,12 +136,31 @@ export function registerIntegrationRoutes(app: Express) {
   });
 
   app.post("/api/integrations/google/disconnect", async (req, res) => {
+    let revoked = false;
     try {
       const { membership } = await authenticate(req, res);
       const db = await getDb();
       if (!db) return res.status(503).json({ error: "Database is not available" });
+      const [row] = await db.select().from(googleWorkspaceConnections).where(eq(googleWorkspaceConnections.workspaceId, membership.workspace.id)).limit(1);
+      // Ask Google to revoke the grant as well. Forgetting the encrypted row alone would leave
+      // AgentPlus listed in the account's permissions with a token still valid at Google.
+      if (row) {
+        try {
+          const tokens = decrypt(row.encryptedTokens);
+          const token = tokens.refresh_token || tokens.access_token;
+          const response = await fetch("https://oauth2.googleapis.com/revoke", {
+            method: "POST",
+            headers: { "Content-Type": "application/x-www-form-urlencoded" },
+            body: new URLSearchParams({ token }),
+          });
+          revoked = response.ok;
+          if (!response.ok) console.warn("[google] token revocation returned", response.status);
+        } catch (error) {
+          console.warn("[google] token revocation failed", error instanceof Error ? error.message : error);
+        }
+      }
       await db.delete(googleWorkspaceConnections).where(eq(googleWorkspaceConnections.workspaceId, membership.workspace.id));
-      res.json({ disconnected: true });
+      res.json({ disconnected: true, revoked });
     } catch (error) { res.status(403).json({ error: error instanceof Error ? error.message : "Could not disconnect Google" }); }
   });
 }

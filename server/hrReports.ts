@@ -11,6 +11,7 @@ import {
 import { protectedProcedure, router } from "./_core/trpc";
 import { actor } from "./business";
 import { has } from "./access";
+import { businessToday } from "./businessDate";
 import type { TrpcContext } from "./_core/context";
 
 async function reportsActor(ctx: TrpcContext) {
@@ -25,8 +26,7 @@ function isAdminOrManager(role: string): boolean {
   return role === "owner" || role === "admin" || role === "project_manager";
 }
 
-const today = (): string =>
-  new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Singapore" }).format(new Date());
+const today = (): string => businessToday();
 
 const isOverdue = (task: { dueDate?: string | null; status: string }): boolean =>
   Boolean(task.dueDate && String(task.dueDate) < today() && !["completed", "rejected"].includes(task.status));

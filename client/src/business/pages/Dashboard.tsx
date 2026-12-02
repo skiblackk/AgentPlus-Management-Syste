@@ -236,7 +236,7 @@ export default function Dashboard() {
       )}
 
       <p className="bx-muted" style={{ marginTop: 16, fontSize: 11 }}>
-        Figures as of {new Date().toLocaleTimeString("en-SG", { hour: "2-digit", minute: "2-digit" })} · {today}
+        Figures as of {new Date().toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })} · {today}
       </p>
     </>
   );
