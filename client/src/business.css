@@ -1292,3 +1292,19 @@
   .bx-console-grid > div:nth-child(even) { border-right: 0; }
   .bx-stat, .bx-stats > .bx-stat:first-child, .bx-stats > .bx-stat:last-child { border-radius: 0; border-left: 1px solid var(--bx-line); }
 }
+
+/* Phone-width topbar menus open as full sheets so quick actions and notifications
+   never hang off the left edge of a small screen. */
+@media (max-width: 640px) {
+  .bx-topbar .bx-dropdown,
+  .bx-topbar .bx-notif-panel {
+    position: fixed;
+    top: 60px;
+    left: 10px;
+    right: 10px;
+    width: auto;
+    min-width: 0;
+    max-height: calc(100vh - 80px);
+    overflow-y: auto;
+  }
+}

@@ -25,6 +25,7 @@ export type ActionMenuItem = { label: string; icon?: ReactNode; onSelect: () => 
 export function ActionMenu({ label = "More", items }: { label?: string; items: ActionMenuItem[] }) {
   const [open, setOpen] = useState(false);
   const wrapRef = useRef<HTMLDivElement>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (!open) return;
@@ -42,6 +43,21 @@ export function ActionMenu({ label = "More", items }: { label?: string; items: A
     };
   }, [open]);
 
+  // The menu hangs off the button, which pushes it past a phone's screen edge.
+  // Measure it once open and nudge it back inside the viewport.
+  useEffect(() => {
+    const panel = panelRef.current;
+    if (!open || !panel) return;
+    panel.style.removeProperty("translate");
+    const rect = panel.getBoundingClientRect();
+    const margin = 12;
+    const overflowLeft = margin - rect.left;
+    const overflowRight = rect.right - (window.innerWidth - margin);
+    const shift = overflowLeft > 0 ? overflowLeft : overflowRight > 0 ? -overflowRight : 0;
+    // `translate` rather than `transform`: the panel's entrance animation owns transform.
+    if (shift !== 0) panel.style.setProperty("translate", `${Math.round(shift)}px 0`);
+  }, [open]);
+
   if (items.length === 0) return null;
 
   return (
@@ -50,7 +66,7 @@ export function ActionMenu({ label = "More", items }: { label?: string; items: A
         {label}
       </Button>
       {open && (
-        <div className="bx-dropdown" role="menu">
+        <div className="bx-dropdown" role="menu" ref={panelRef}>
           {items.map(item => (
             <button
               key={item.label}
