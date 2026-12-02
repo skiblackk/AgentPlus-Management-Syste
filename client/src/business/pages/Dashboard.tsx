@@ -154,15 +154,6 @@ export default function Dashboard() {
         </div>
       )}
 
-      <div className="bx-stats six" style={{ marginTop: 14 }}>
-        <article className="bx-stat"><div className="bx-stat-label"><Users size={13} /> Total clients</div><div className="bx-stat-value">{business.clients}</div></article>
-        <article className="bx-stat"><div className="bx-stat-label"><UserPlus size={13} /> Active clients</div><div className="bx-stat-value">{business.activeClients}</div></article>
-        <article className="bx-stat"><div className="bx-stat-label"><UserPlus size={13} /> New leads</div><div className="bx-stat-value">{business.newLeads}</div></article>
-        <article className="bx-stat"><div className="bx-stat-label"><FolderKanban size={13} /> Active projects</div><div className="bx-stat-value">{business.activeProjects}</div></article>
-        <article className="bx-stat"><div className="bx-stat-label"><CalendarClock size={13} /> Pending projects</div><div className="bx-stat-value">{business.pendingProjects}</div></article>
-        <article className="bx-stat"><div className="bx-stat-label"><ListChecks size={13} /> Completed</div><div className="bx-stat-value">{business.completedProjects}</div></article>
-      </div>
-
       <div className="bx-grid bx-grid-3" style={{ marginTop: 14 }}>
         <Card title="Activity" subtitle="Latest changes across the workspace" className="bx-span-2">
           {data.activity.length === 0 ? (

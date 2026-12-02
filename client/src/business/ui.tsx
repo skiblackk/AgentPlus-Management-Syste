@@ -1,5 +1,5 @@
-import { useEffect, type ReactNode, type SelectHTMLAttributes, type InputHTMLAttributes, type TextareaHTMLAttributes, type ButtonHTMLAttributes } from "react";
-import { Loader2, X } from "lucide-react";
+import { useEffect, useRef, useState, type ReactNode, type SelectHTMLAttributes, type InputHTMLAttributes, type TextareaHTMLAttributes, type ButtonHTMLAttributes } from "react";
+import { Loader2, MoreHorizontal, X } from "lucide-react";
 
 export const cls = (...values: (string | false | null | undefined)[]): string => values.filter(Boolean).join(" ");
 
@@ -16,6 +16,55 @@ export function Button({ variant = "outline", size = "md", loading, icon, childr
       {loading ? <Loader2 size={14} className="bx-spin" /> : icon}
       {children}
     </button>
+  );
+}
+
+export type ActionMenuItem = { label: string; icon?: ReactNode; onSelect: () => void };
+
+/** A compact menu for secondary page actions, so headers keep one clear primary button. */
+export function ActionMenu({ label = "More", items }: { label?: string; items: ActionMenuItem[] }) {
+  const [open, setOpen] = useState(false);
+  const wrapRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onPointerDown = (event: MouseEvent) => {
+      if (!wrapRef.current?.contains(event.target as Node)) setOpen(false);
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setOpen(false);
+    };
+    document.addEventListener("mousedown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [open]);
+
+  if (items.length === 0) return null;
+
+  return (
+    <div className="bx-menu-wrap" ref={wrapRef}>
+      <Button icon={<MoreHorizontal size={15} />} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(current => !current)}>
+        {label}
+      </Button>
+      {open && (
+        <div className="bx-dropdown" role="menu">
+          {items.map(item => (
+            <button
+              key={item.label}
+              role="menuitem"
+              className="bx-dropdown-item"
+              onClick={() => { setOpen(false); item.onSelect(); }}
+            >
+              {item.icon}
+              {item.label}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
   );
 }
 

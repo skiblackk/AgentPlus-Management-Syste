@@ -4,7 +4,7 @@ import { toast } from "sonner";
 import { trpc } from "@/lib/trpc";
 import { BarList, Donut, TrendChart } from "../charts";
 import { downloadCsv, money, monthStartIso, shortDate, todayIso, yearStartIso } from "../format";
-import { Button, Card, Empty, Input, Loading, PageHeader, Select, StatusBadge } from "../ui";
+import { ActionMenu, Button, Card, Empty, Input, Loading, PageHeader, Select, StatusBadge } from "../ui";
 
 const REPORT_PERIODS = [
   { value: "daily", label: "Daily — today" },
@@ -116,8 +116,8 @@ export default function Reports() {
         description="Every figure below is computed from the transactions, invoices and clients recorded in this workspace."
         actions={
           <>
-            <Button icon={<Printer size={14} />} onClick={() => window.print()}>Print / PDF</Button>
-            <Button variant="primary" icon={<Download size={14} />} onClick={exportCsv}>Export CSV</Button>
+            <ActionMenu items={[{ label: "Export CSV", icon: <Download size={14} />, onSelect: exportCsv }]} />
+            <Button variant="primary" icon={<Printer size={14} />} onClick={() => window.print()}>Print / PDF</Button>
           </>
         }
       />

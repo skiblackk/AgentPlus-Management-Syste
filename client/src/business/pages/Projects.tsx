@@ -108,15 +108,7 @@ export default function Projects() {
         eyebrow="Service delivery"
         title="Projects"
         description="Every engagement from first quotation through to delivery, with its financial position."
-        actions={
-          <>
-            <div className="bx-tabs" style={{ border: 0, padding: 0 }}>
-              <button className={cls("bx-tab", view === "board" && "active")} onClick={() => setView("board")}><LayoutGrid size={14} /> Board</button>
-              <button className={cls("bx-tab", view === "list" && "active")} onClick={() => setView("list")}><List size={14} /> List</button>
-            </div>
-            <Button variant="primary" icon={<Plus size={14} />} onClick={openCreate}>New project</Button>
-          </>
-        }
+        actions={<Button variant="primary" icon={<Plus size={14} />} onClick={openCreate}>New project</Button>}
       />
 
       <Card flush>
@@ -130,6 +122,10 @@ export default function Projects() {
             {PROJECT_STATUSES.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
           </Select>
           <div className="bx-toolbar-spacer" />
+          <div className="bx-seg">
+            <button className={cls("bx-seg-item", view === "board" && "active")} onClick={() => setView("board")}><LayoutGrid size={13} /> Board</button>
+            <button className={cls("bx-seg-item", view === "list" && "active")} onClick={() => setView("list")}><List size={13} /> List</button>
+          </div>
           <span className="bx-muted" style={{ fontSize: 11.5 }}>{rows.length} project{rows.length === 1 ? "" : "s"}</span>
         </div>
 

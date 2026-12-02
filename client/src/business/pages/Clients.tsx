@@ -4,7 +4,7 @@ import { Download, Plus, Search, Users } from "lucide-react";
 import { toast } from "sonner";
 import { trpc } from "@/lib/trpc";
 import { CLIENT_TYPES, downloadCsv, money, shortDate, useNewFlag } from "../format";
-import { Button, Card, Empty, Field, Input, Loading, Modal, PageHeader, Select, StatusBadge, Textarea, cls } from "../ui";
+import { ActionMenu, Button, Card, Empty, Field, Input, Loading, Modal, PageHeader, Select, StatusBadge, Textarea, cls } from "../ui";
 
 const emptyForm = {
   name: "",
@@ -74,7 +74,7 @@ export default function Clients() {
         description="Every lead, prospect and active account with its full commercial history."
         actions={
           <>
-            <Button icon={<Download size={14} />} onClick={exportCsv} disabled={rows.length === 0}>Export CSV</Button>
+            <ActionMenu items={[{ label: "Export CSV", icon: <Download size={14} />, onSelect: exportCsv }]} />
             <Button variant="primary" icon={<Plus size={14} />} onClick={() => { setForm(emptyForm); navigate("/clients?new=1"); }}>Add client</Button>
           </>
         }

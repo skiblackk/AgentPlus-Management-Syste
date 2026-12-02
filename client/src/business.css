@@ -136,6 +136,23 @@
   display: grid; place-items: center; background: var(--bx-slate-soft);
   color: var(--bx-muted); font-size: 10px; font-weight: 600;
 }
+/* Collapsible navigation groups keep the sidebar short instead of one long list. */
+.bx-nav-group { display: flex; flex-direction: column; gap: 1px; }
+.bx-nav-toggle {
+  display: flex; align-items: center; gap: 7px; width: calc(100% - 8px);
+  margin: 12px 4px 5px; padding: 4px 6px; border: 0; border-radius: 7px;
+  background: transparent; color: var(--bx-faint); text-align: left;
+  font-size: 9.5px; font-weight: 700; letter-spacing: 1.2px; text-transform: uppercase;
+  cursor: pointer;
+}
+.bx-nav-toggle:hover { color: var(--bx-ink-2); background: var(--bx-panel-2); }
+.dark .bx-nav-toggle:hover { background: #1d222a; }
+.bx-nav-group:first-child .bx-nav-toggle { margin-top: 2px; }
+.bx-nav-toggle span { flex: 1; }
+.bx-nav-chevron { transition: transform 0.16s ease; flex: 0 0 auto; }
+.bx-nav-chevron.open { transform: rotate(180deg); }
+.bx-nav-items { display: flex; flex-direction: column; gap: 1px; }
+
 /* The label span stretches to push trailing content right; the count keeps its own width. */
 .bx-nav-item .bx-nav-count { flex: 0 0 auto; }
 .bx-nav-count.hot,

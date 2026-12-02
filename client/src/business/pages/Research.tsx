@@ -398,7 +398,6 @@ export default function Research() {
           icon={<BookOpen size={18} />}
           title={posts.length ? "Nothing matches that filter" : "No research yet"}
           description={posts.length ? "Try another search term or topic." : "File the first finding: write it up, attach screenshots, upload a video or paste a YouTube or TikTok link."}
-          action={<Button variant="primary" icon={<Plus size={14} />} onClick={() => { setDraft(emptyDraft()); setComposing(true); }}>New research</Button>}
         />
       ) : (
         <div className="bx-grid bx-grid-3">

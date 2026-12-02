@@ -182,8 +182,7 @@ export default function Employees() {
       {!list.isLoading && rows.length === 0 && (
         <Empty
           title="No employees found"
-          description={canManage ? "Add an employee profile to get started." : "Managers have view-only access. Ask the owner or an administrator to add employee profiles."}
-          action={canManage ? <Button variant="primary" icon={<Plus size={14} />} onClick={openCreate}>Add employee</Button> : undefined}
+          description={canManage ? "Add an employee profile to get started with the button above." : "Managers have view-only access. Ask the owner or an administrator to add employee profiles."}
         />
       )}
 

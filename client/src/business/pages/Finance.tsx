@@ -4,7 +4,7 @@ import { ArrowDownLeft, ArrowUpRight, Download, Landmark, Pencil, Plus, Receipt,
 import { toast } from "sonner";
 import { trpc } from "@/lib/trpc";
 import { EXPENSE_CATEGORIES, PAYMENT_METHODS, downloadCsv, money, monthStartIso, shortDate, todayIso, yearStartIso } from "../format";
-import { Badge, Button, Card, Empty, Field, Input, Loading, Modal, PageHeader, Select, StatusBadge, Textarea, cls } from "../ui";
+import { ActionMenu, Badge, Button, Card, Empty, Field, Input, Loading, Modal, PageHeader, Select, StatusBadge, Textarea, cls } from "../ui";
 
 type Kind = "income" | "expense";
 
@@ -197,8 +197,12 @@ export default function Finance() {
         description="Every payment, deposit, refund and expense — validated on the server and written to the audit log."
         actions={
           <>
-            <Button icon={<Download size={14} />} onClick={exportCsv} disabled={rows.length === 0}>Export CSV</Button>
-            <Button icon={<ArrowDownLeft size={14} />} onClick={() => openCreate("expense")}>Expense</Button>
+            <ActionMenu
+              items={[
+                { label: "Record expense", icon: <ArrowDownLeft size={14} />, onSelect: () => openCreate("expense") },
+                { label: "Export CSV", icon: <Download size={14} />, onSelect: exportCsv },
+              ]}
+            />
             <Button variant="primary" icon={<ArrowUpRight size={14} />} onClick={() => openCreate("income")}>Record income</Button>
           </>
         }

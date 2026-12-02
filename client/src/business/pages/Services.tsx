@@ -1,10 +1,10 @@
 import { useMemo, useState } from "react";
 import { useLocation } from "wouter";
-import { Package, Pencil, Plus, Search, Trash2 } from "lucide-react";
+import { FileText, Package, Pencil, Plus, Search, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { trpc } from "@/lib/trpc";
 import { priceMoney } from "../format";
-import { Badge, Button, Card, Empty, Field, Input, Loading, Modal, PageHeader, Select, StatusBadge, Textarea } from "../ui";
+import { ActionMenu, Badge, Button, Card, Empty, Field, Input, Loading, Modal, PageHeader, Select, StatusBadge, Textarea } from "../ui";
 
 const cadence = (interval?: string | null): string => {
   const value = interval?.toLowerCase();
@@ -124,12 +124,14 @@ export default function Services() {
         actions={
           canEdit ? (
             <>
-              {legacy.data?.canCleanup && (legacy.data.rows.length ?? 0) > 0 && (
-                <Button icon={<Trash2 size={14} />} onClick={() => setTidyOpen(true)}>
-                  Tidy catalogue ({legacy.data.rows.length})
-                </Button>
-              )}
-              <Button onClick={() => navigate("/documents?new=quotation")}>Create quotation</Button>
+              <ActionMenu
+                items={[
+                  { label: "Create quotation", icon: <FileText size={14} />, onSelect: () => navigate("/documents?new=quotation") },
+                  ...(legacy.data?.canCleanup && (legacy.data.rows.length ?? 0) > 0
+                    ? [{ label: `Tidy catalogue (${legacy.data.rows.length})`, icon: <Trash2 size={14} />, onSelect: () => setTidyOpen(true) }]
+                    : []),
+                ]}
+              />
               <Button variant="primary" icon={<Plus size={14} />} onClick={() => setDraft({ ...emptyDraft })}>Add service</Button>
             </>
           ) : undefined

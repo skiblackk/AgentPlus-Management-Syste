@@ -59,7 +59,6 @@ const NAV: { label: string; items: { href: string; label: string; icon: ReactNod
     label: "Workspace",
     items: [
       { href: "/dashboard", label: "Overview", icon: <LayoutDashboard size={16} />, permission: "dashboard" },
-      { href: "/people", label: "People", icon: <UsersRound size={16} />, permission: "people" },
       { href: "/research", label: "Research", icon: <BookOpen size={16} />, permission: "research" },
       { href: "/messages", label: "Messages", icon: <MessagesSquare size={16} />, permission: "messages" },
       { href: "/assistant", label: "Assistant", icon: <Headset size={16} />, permission: "assistant" },
@@ -74,16 +73,27 @@ const NAV: { label: string; items: { href: string; label: string; icon: ReactNod
     ],
   },
   {
-    label: "Operations",
+    label: "Delivery",
     items: [
       { href: "/documents", label: "Invoices & quotes", icon: <FileText size={16} />, permission: "finance" },
       { href: "/services", label: "Services", icon: <Package size={16} /> },
       { href: "/reports", label: "Reports", icon: <Receipt size={16} />, permission: "finance" },
       { href: "/monitor", label: "Project monitor", icon: <Activity size={16} />, permission: "monitor" },
+    ],
+  },
+  {
+    label: "People & HR",
+    items: [
+      { href: "/people", label: "People", icon: <UsersRound size={16} />, permission: "people" },
       { href: "/departments", label: "Departments", icon: <Building2 size={16} />, permission: "departments" },
       { href: "/employees", label: "Employees", icon: <Users size={16} />, permission: "employees" },
       { href: "/tasks", label: "Tasks", icon: <ClipboardList size={16} />, permission: "tasks" },
       { href: "/hr-reports", label: "HR reports", icon: <BarChart3 size={16} />, permission: "tasks" },
+    ],
+  },
+  {
+    label: "Administration",
+    items: [
       { href: "/team", label: "Team", icon: <UsersRound size={16} />, permission: "team" },
       { href: "/integrations", label: "Integrations", icon: <Cable size={16} />, permission: "team" },
       { href: "/admin", label: "Control room", icon: <ShieldCheck size={16} />, permission: "team" },
@@ -133,6 +143,17 @@ export default function AppShell({ children }: { children: ReactNode }) {
   const [profileOpen, setProfileOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
+  // Navigation groups work as dropdowns; only the group you are using stays open at first.
+  const [openGroups, setOpenGroups] = useState<Record<string, boolean>>(() => {
+    if (typeof window === "undefined") return { Workspace: true };
+    try {
+      const stored = window.localStorage.getItem("agentplus.nav.groups");
+      if (stored) return JSON.parse(stored) as Record<string, boolean>;
+    } catch {
+      // Preferences are optional.
+    }
+    return { Workspace: true };
+  });
   const [query, setQuery] = useState("");
   const [logoBusy, setLogoBusy] = useState(false);
   const deferredQuery = useDeferredValue(query);
@@ -167,6 +188,21 @@ export default function AppShell({ children }: { children: ReactNode }) {
   useEffect(() => {
     closeAll();
     setMenuOpen(false);
+  }, [location]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem("agentplus.nav.groups", JSON.stringify(openGroups));
+    } catch {
+      // Preferences are optional.
+    }
+  }, [openGroups]);
+
+  // The page you open decides which dropdown is expanded.
+  useEffect(() => {
+    const group = NAV.find(entry => entry.items.some(item => location === item.href || location.startsWith(`${item.href}/`)));
+    if (!group) return;
+    setOpenGroups(current => (current[group.label] ? current : { ...current, [group.label]: true }));
   }, [location]);
 
   const permissions = session.data?.permissions;
@@ -405,28 +441,44 @@ export default function AppShell({ children }: { children: ReactNode }) {
         </button>
 
         <nav className="bx-nav">
-          {visibleNav.map(group => (
-            <div key={group.label}>
-              <div className="bx-nav-label">{group.label}</div>
-              {group.items.map(item => {
-                const active = location === item.href || location.startsWith(`${item.href}/`);
-                return (
-                  <Link key={item.href} href={item.href} className={cls("bx-nav-item", active && "active")}>
-                    {item.icon}
-                    <span>{item.label}</span>
-                    {item.href === "/messages" && unreadMessages > 0 && (
-                      <span
-                        className="bx-nav-count hot"
-                        title={`${unreadMessages} unread message${unreadMessages === 1 ? "" : "s"}`}
-                      >
-                        {unreadMessages > 9 ? "9+" : unreadMessages}
-                      </span>
-                    )}
-                  </Link>
-                );
-              })}
-            </div>
-          ))}
+          {visibleNav.map(group => {
+            const open = openGroups[group.label] ?? false;
+            return (
+              <div key={group.label} className="bx-nav-group">
+                <button
+                  type="button"
+                  className="bx-nav-toggle"
+                  aria-expanded={open}
+                  aria-controls={`nav-${group.label}`}
+                  onClick={() => setOpenGroups(current => ({ ...current, [group.label]: !open }))}
+                >
+                  <span>{group.label}</span>
+                  <ChevronDown size={12} className={cls("bx-nav-chevron", open && "open")} />
+                </button>
+                {open && (
+                  <div id={`nav-${group.label}`} className="bx-nav-items">
+                    {group.items.map(item => {
+                      const active = location === item.href || location.startsWith(`${item.href}/`);
+                      return (
+                        <Link key={item.href} href={item.href} className={cls("bx-nav-item", active && "active")}>
+                          {item.icon}
+                          <span>{item.label}</span>
+                          {item.href === "/messages" && unreadMessages > 0 && (
+                            <span
+                              className="bx-nav-count hot"
+                              title={`${unreadMessages} unread message${unreadMessages === 1 ? "" : "s"}`}
+                            >
+                              {unreadMessages > 9 ? "9+" : unreadMessages}
+                            </span>
+                          )}
+                        </Link>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            );
+          })}
         </nav>
 
         <div className="bx-sidebar-foot">

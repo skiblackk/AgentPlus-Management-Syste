@@ -46,7 +46,7 @@ export default function Departments() {
 
       {departments.isLoading && <Loading label="Loading departments" />}
       {!departments.isLoading && rows.length === 0 && (
-        <Empty icon={<Building2 size={18} />} title="No departments yet" description="Create a department to organize employees and tasks." action={<Button variant="primary" onClick={openCreate}>New department</Button>} />
+        <Empty icon={<Building2 size={18} />} title="No departments yet" description="Create a department to organize employees and tasks with the button above." />
       )}
 
       {rows.length > 0 && (

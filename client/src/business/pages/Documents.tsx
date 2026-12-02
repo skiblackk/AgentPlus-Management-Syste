@@ -4,7 +4,7 @@ import { Download, FileText, Pencil, Plus, Receipt, Search, Send, Trash2, X } fr
 import { toast } from "sonner";
 import { trpc } from "@/lib/trpc";
 import { DOCUMENT_TYPES, downloadBase64Pdf, money, shortDate, todayIso } from "../format";
-import { Button, Card, Empty, Field, Input, Loading, Modal, PageHeader, Select, StatusBadge, Textarea, cls } from "../ui";
+import { ActionMenu, Button, Card, Empty, Field, Input, Loading, Modal, PageHeader, Select, StatusBadge, Textarea, cls } from "../ui";
 
 type DocType = (typeof DOCUMENT_TYPES)[number]["value"];
 
@@ -191,7 +191,7 @@ export default function Documents() {
         description="Generated from live client, project and pricing data. Invoices only become paid when a payment is recorded."
         actions={
           <>
-            <Button onClick={() => navigate("/documents?new=quotation")}>New quotation</Button>
+            <ActionMenu items={[{ label: "New quotation", icon: <FileText size={14} />, onSelect: () => navigate("/documents?new=quotation") }]} />
             <Button variant="primary" icon={<Plus size={14} />} onClick={() => navigate("/documents?new=invoice")}>New invoice</Button>
           </>
         }
