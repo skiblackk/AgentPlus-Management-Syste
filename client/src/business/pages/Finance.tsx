@@ -151,6 +151,12 @@ export default function Finance() {
   const projectOptions = (clientId: string) =>
     (projects.data ?? []).filter(project => !clientId || String(project.clientId) === clientId);
 
+  // Only invoices issued to the chosen client are offered — the server refuses any other link.
+  const invoiceOptions = (clientId: string) =>
+    (invoices.data ?? []).filter(
+      invoice => invoice.status !== "void" && (!clientId || String(invoice.clientId) === clientId)
+    );
+
   const submit = () => create.mutate({
     kind: form.kind,
     occurredOn: form.occurredOn,
@@ -430,7 +436,7 @@ export default function Finance() {
             {form.kind === "income" ? (
               <>
                 <Field label="Client">
-                  <Select value={form.clientId} onChange={event => setForm({ ...form, clientId: event.target.value, projectId: "" })}>
+                  <Select value={form.clientId} onChange={event => setForm({ ...form, clientId: event.target.value, projectId: "", invoiceId: "" })}>
                     <option value="">Not linked</option>
                     {(clients.data ?? []).map(client => <option key={client.id} value={client.id}>{client.name}</option>)}
                   </Select>
@@ -447,15 +453,22 @@ export default function Finance() {
                     {(services.data ?? []).map(service => <option key={service.id} value={service.id}>{service.name}</option>)}
                   </Select>
                 </Field>
-                <Field label="Apply to invoice" hint="Deducts from the outstanding balance">
-                  <Select value={form.invoiceId} onChange={event => setForm({ ...form, invoiceId: event.target.value })}>
-                    <option value="">Not linked</option>
-                    {(invoices.data ?? [])
-                      .filter(invoice => invoice.status !== "void")
-                      .filter(invoice => !form.clientId || String(invoice.clientId) === form.clientId)
-                      .map(invoice => (
-                        <option key={invoice.id} value={invoice.id}>{invoice.number} · {money(invoice.balanceMinor)} left</option>
-                      ))}
+                <Field label="Apply to invoice" hint={form.clientId ? "Deducts from the outstanding balance" : "Choose a client first"}>
+                  <Select
+                    value={form.invoiceId}
+                    onChange={event => {
+                      const invoice = (invoices.data ?? []).find(row => String(row.id) === event.target.value);
+                      setForm(current => ({
+                        ...current,
+                        invoiceId: event.target.value,
+                        clientId: invoice ? String(invoice.clientId) : current.clientId,
+                      }));
+                    }}
+                  >
+                    <option value="">{form.clientId ? "Not linked" : "Choose a client first"}</option>
+                    {invoiceOptions(form.clientId).map(invoice => (
+                      <option key={invoice.id} value={invoice.id}>{invoice.number} · {money(invoice.balanceMinor)} left</option>
+                    ))}
                   </Select>
                 </Field>
               </>
@@ -534,7 +547,7 @@ export default function Finance() {
             </Field>
             <Field label="Method"><Input value={draft.method} onChange={event => setDraft({ ...draft, method: event.target.value })} /></Field>
             <Field label="Client">
-              <Select value={draft.clientId} onChange={event => setDraft({ ...draft, clientId: event.target.value })}>
+              <Select value={draft.clientId} onChange={event => setDraft({ ...draft, clientId: event.target.value, projectId: "", invoiceId: "" })}>
                 <option value="">Not linked</option>
                 {(clients.data ?? []).map(client => <option key={client.id} value={client.id}>{client.name}</option>)}
               </Select>
@@ -545,10 +558,20 @@ export default function Finance() {
                 {projectOptions(draft.clientId).map(project => <option key={project.id} value={project.id}>{project.name}</option>)}
               </Select>
             </Field>
-            <Field label="Invoice" hint="Changing this recalculates both invoices">
-              <Select value={draft.invoiceId} onChange={event => setDraft({ ...draft, invoiceId: event.target.value })}>
-                <option value="">Not linked</option>
-                {(invoices.data ?? []).map(invoice => (
+            <Field label="Invoice" hint={draft.clientId ? "Changing this recalculates both invoices" : "Choose a client first"}>
+              <Select
+                value={draft.invoiceId}
+                onChange={event => {
+                  const invoice = (invoices.data ?? []).find(row => String(row.id) === event.target.value);
+                  setDraft(current => ({
+                    ...current,
+                    invoiceId: event.target.value,
+                    clientId: invoice ? String(invoice.clientId) : current.clientId,
+                  }));
+                }}
+              >
+                <option value="">{draft.clientId ? "Not linked" : "Choose a client first"}</option>
+                {invoiceOptions(draft.clientId).map(invoice => (
                   <option key={invoice.id} value={invoice.id}>{invoice.number} · {money(invoice.balanceMinor)} left</option>
                 ))}
               </Select>

@@ -98,6 +98,21 @@ export default function Documents() {
     onError: error => toast.error(error.message),
   });
 
+  const remove = trpc.business.documents.delete.useMutation({
+    onSuccess: async () => {
+      toast.success("Document deleted");
+      navigate("/documents", { replace: true });
+      await invalidate();
+    },
+    onError: error => toast.error(error.message),
+  });
+  const deleteDocument = () => {
+    const data = detail.data;
+    if (!data) return;
+    if (!window.confirm(`Delete ${data.document.number}? This cannot be undone. A document with payments recorded has to be cleared first.`)) return;
+    remove.mutate({ id: data.document.id, reason: "Deleted from the documents register" });
+  };
+
   const rows = list.data ?? [];
   const subtotal = items.reduce((total, item) => total + item.quantity * Math.round(Number(item.unitPrice || 0) * 100), 0);
   const discountMinor = Math.round(Number(form.discount || 0) * 100);
@@ -354,6 +369,7 @@ export default function Documents() {
                 {detail.data.document.status !== "void" && (
                   <Button variant="ghost" icon={<X size={14} />} onClick={() => setStatus.mutate({ id: detail.data!.document.id, status: "void" })}>Void</Button>
                 )}
+                <Button variant="ghost" icon={<Trash2 size={14} />} loading={remove.isPending} onClick={deleteDocument}>Delete</Button>
               </>
             )
           }
