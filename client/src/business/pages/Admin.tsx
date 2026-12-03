@@ -12,7 +12,7 @@ import {
   Users,
 } from "lucide-react";
 import { trpc } from "@/lib/trpc";
-import { money, relativeTime, shortDate } from "../format";
+import { money, moneyEach, relativeTime, shortDate } from "../format";
 import { Badge, Card, Empty, Loading, PageHeader, StatusBadge } from "../ui";
 
 export default function ControlRoom() {
@@ -56,12 +56,12 @@ export default function ControlRoom() {
         <article className="bx-stat">
           <span className="bx-stat-accent green" />
           <div className="bx-stat-label"><Landmark size={13} /> Revenue received</div>
-          <div className="bx-stat-value">{money(data.money.revenueMinor)}</div>
+          <div className="bx-stat-value">{moneyEach(data.money.revenueByCurrency, row => row.amountMinor)}</div>
           <div className="bx-stat-note">{counts.transactions} transactions on file</div>
         </article>
         <article className="bx-stat">
           <div className="bx-stat-label"><BadgeDollarSign size={13} /> Outstanding</div>
-          <div className="bx-stat-value">{money(data.money.outstandingMinor)}</div>
+          <div className="bx-stat-value">{moneyEach(data.money.outstandingByCurrency, row => row.amountMinor)}</div>
           <div className="bx-stat-note">{data.money.paidInvoiceCount} of {data.money.invoiceCount} invoices paid</div>
         </article>
         <article className="bx-stat">

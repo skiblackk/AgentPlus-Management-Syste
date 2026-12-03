@@ -538,6 +538,55 @@ async function loadDocuments(db: Db, workspaceId: number): Promise<Doc[]> {
   return db.select().from(documents).where(eq(documents.workspaceId, workspaceId));
 }
 
+/** Money keeps the currency it was recorded in: totals are grouped per currency and never converted. */
+export type CurrencyTotal = { currency: string; amountMinor: number };
+
+const CURRENCY_ORDER = ["USD", "KES"];
+const currencyOf = (code: string | null | undefined) => (code || "USD").toUpperCase();
+const currencyRank = (code: string) => {
+  const index = CURRENCY_ORDER.indexOf(code);
+  return index === -1 ? CURRENCY_ORDER.length : index;
+};
+
+const sortCurrencyTotals = (rows: CurrencyTotal[]): CurrencyTotal[] =>
+  rows.sort((a, b) => currencyRank(a.currency) - currencyRank(b.currency) || a.currency.localeCompare(b.currency));
+
+/** Sums minor-unit amounts per currency so a KSh invoice is never added to a dollar total. */
+export function totalsByCurrency(rows: { currency?: string | null; amountMinor: number }[]): CurrencyTotal[] {
+  const totals = new Map<string, number>();
+  for (const row of rows) {
+    const code = currencyOf(row.currency);
+    totals.set(code, (totals.get(code) ?? 0) + row.amountMinor);
+  }
+  return sortCurrencyTotals([...totals.entries()].map(([currency, amountMinor]) => ({ currency, amountMinor })));
+}
+
+/** Revenue and expenses only ever cancel inside one currency, never across two. */
+export function netByCurrency(revenue: CurrencyTotal[], expenses: CurrencyTotal[]): CurrencyTotal[] {
+  const codes = new Set([...revenue, ...expenses].map(row => row.currency));
+  return sortCurrencyTotals(
+    [...codes].map(currency => ({
+      currency,
+      amountMinor:
+        (revenue.find(row => row.currency === currency)?.amountMinor ?? 0) -
+        (expenses.find(row => row.currency === currency)?.amountMinor ?? 0),
+    }))
+  );
+}
+
+/** What is still owed on each open invoice, kept in the invoice's own currency. */
+const balancesByCurrency = (docs: Doc[], paid: Map<number, number>): CurrencyTotal[] =>
+  totalsByCurrency(
+    docs.map(doc => ({ currency: doc.currency, amountMinor: Math.max(0, doc.totalMinor - (paid.get(doc.id) ?? 0)) }))
+  );
+
+/** The currency most money is recorded in. Charts and category splits are drawn in it alone. */
+function dominantCurrency(rows: { currency?: string | null; amountMinor: number }[]): string {
+  const totals = totalsByCurrency(rows.map(row => ({ currency: row.currency, amountMinor: Math.abs(row.amountMinor) })));
+  return [...totals].sort((a, b) => b.amountMinor - a.amountMinor || currencyRank(a.currency) - currencyRank(b.currency))[0]
+    ?.currency ?? "USD";
+}
+
 const monthKey = (date: string) => date.slice(0, 7);
 
 function monthRange(count: number, reference = today()): string[] {
@@ -556,23 +605,20 @@ export async function financials(db: Db, workspaceId: number) {
   const income = receivedIncome(txs);
   const expenses = recordedExpenses(txs);
   const paid = paidByDocument(txs);
-  const revenueMinor = income.reduce((total, tx) => total + tx.amountMinor, 0);
-  const expenseMinor = expenses.reduce((total, tx) => total + tx.amountMinor, 0);
-  const outstandingMinor = openInvoices(docs).reduce(
-    (total, doc) => total + Math.max(0, doc.totalMinor - (paid.get(doc.id) ?? 0)),
-    0
-  );
   const currentMonth = monthKey(today());
-  const recurringMinor = income
-    .filter(tx => monthKey(tx.occurredOn) === currentMonth && tx.serviceId)
-    .reduce((total, tx) => total + tx.amountMinor, 0);
+  const revenueByCurrency = totalsByCurrency(income);
+  const expenseByCurrency = totalsByCurrency(expenses);
+  const recurringByCurrency = totalsByCurrency(
+    income.filter(tx => monthKey(tx.occurredOn) === currentMonth && tx.serviceId)
+  );
   return {
-    revenueMinor,
-    expenseMinor,
-    netMinor: revenueMinor - expenseMinor,
-    cashReceivedMinor: revenueMinor,
-    outstandingMinor,
-    recurringMinor,
+    currency: dominantCurrency([...income, ...expenses]),
+    revenueByCurrency,
+    expenseByCurrency,
+    netByCurrency: netByCurrency(revenueByCurrency, expenseByCurrency),
+    cashReceivedByCurrency: revenueByCurrency,
+    outstandingByCurrency: balancesByCurrency(openInvoices(docs), paid),
+    recurringByCurrency,
     invoiceCount: docs.filter(d => d.type === "invoice").length,
     paidInvoiceCount: docs.filter(d => d.type === "invoice" && d.status === "paid").length,
     transactions: txs,
@@ -667,22 +713,26 @@ export const businessRouter = router({
     const expenses = recordedExpenses(txs);
     const paid = paidByDocument(txs);
     const months = monthRange(6);
+    // Every total travels per currency; the charts are drawn in the currency most money is in.
+    const currency = dominantCurrency([...income, ...expenses]);
+    const chartIncome = income.filter(tx => currencyOf(tx.currency) === currency);
+    const chartExpenses = expenses.filter(tx => currencyOf(tx.currency) === currency);
 
     const series = months.map(month => ({
       month,
-      revenue: income.filter(tx => monthKey(tx.occurredOn) === month).reduce((t, tx) => t + tx.amountMinor, 0),
-      expenses: expenses.filter(tx => monthKey(tx.occurredOn) === month).reduce((t, tx) => t + tx.amountMinor, 0),
+      revenue: chartIncome.filter(tx => monthKey(tx.occurredOn) === month).reduce((t, tx) => t + tx.amountMinor, 0),
+      expenses: chartExpenses.filter(tx => monthKey(tx.occurredOn) === month).reduce((t, tx) => t + tx.amountMinor, 0),
     }));
 
     const serviceName = new Map(serviceRows.map(service => [service.id, service.name]));
     const revenueByServiceMap = new Map<string, number>();
-    for (const tx of income) {
+    for (const tx of chartIncome) {
       const key = tx.serviceId ? serviceName.get(tx.serviceId) ?? "Unassigned" : "Unassigned";
       revenueByServiceMap.set(key, (revenueByServiceMap.get(key) ?? 0) + tx.amountMinor);
     }
 
     const categoryMap = new Map<string, number>();
-    for (const tx of expenses) {
+    for (const tx of chartExpenses) {
       const key = tx.category || "Other expenses";
       categoryMap.set(key, (categoryMap.get(key) ?? 0) + tx.amountMinor);
     }
@@ -712,14 +762,12 @@ export const businessRouter = router({
     return {
       finance: showFinance
         ? {
-            revenueMinor: income.reduce((t, tx) => t + tx.amountMinor, 0),
-            expenseMinor: expenses.reduce((t, tx) => t + tx.amountMinor, 0),
-            netMinor:
-              income.reduce((t, tx) => t + tx.amountMinor, 0) - expenses.reduce((t, tx) => t + tx.amountMinor, 0),
-            outstandingMinor: outstanding.reduce((t, doc) => t + Math.max(0, doc.totalMinor - (paid.get(doc.id) ?? 0)), 0),
-            recurringMinor: income
-              .filter(tx => monthKey(tx.occurredOn) === monthKey(today()))
-              .reduce((t, tx) => t + tx.amountMinor, 0),
+            currency,
+            revenueByCurrency: totalsByCurrency(income),
+            expenseByCurrency: totalsByCurrency(expenses),
+            netByCurrency: netByCurrency(totalsByCurrency(income), totalsByCurrency(expenses)),
+            outstandingByCurrency: balancesByCurrency(outstanding, paid),
+            recurringByCurrency: totalsByCurrency(income.filter(tx => monthKey(tx.occurredOn) === monthKey(today()))),
             overdueCount: outstanding.filter(doc => doc.dueDate && String(doc.dueDate) < today()).length,
             series,
             expenseBreakdown: [...categoryMap.entries()].map(([name, value]) => ({ name, value })).sort((a, b) => b.value - a.value),
@@ -1521,20 +1569,26 @@ export const businessRouter = router({
         const inRange = rows.filter(tx => (!input?.from || tx.occurredOn >= input.from) && (!input?.to || tx.occurredOn <= input.to));
         const income = receivedIncome(inRange);
         const expenses = recordedExpenses(inRange);
+        // Borders split by the currency most money is in; the totals below still never mix currencies.
+        const currency = dominantCurrency([...income, ...expenses]);
         const byCategory = new Map<string, number>();
-        for (const tx of expenses) {
+        for (const tx of expenses.filter(row => currencyOf(row.currency) === currency)) {
           const key = tx.category || "Other expenses";
           byCategory.set(key, (byCategory.get(key) ?? 0) + tx.amountMinor);
         }
         const byMethod = new Map<string, number>();
-        for (const tx of income) {
+        for (const tx of income.filter(row => currencyOf(row.currency) === currency)) {
           const key = tx.method || "Unspecified";
           byMethod.set(key, (byMethod.get(key) ?? 0) + tx.amountMinor);
         }
+        const revenueByCurrency = totalsByCurrency(income);
+        const expenseByCurrency = totalsByCurrency(expenses);
         return {
-          revenueMinor: income.reduce((t, tx) => t + tx.amountMinor, 0),
-          expenseMinor: expenses.reduce((t, tx) => t + tx.amountMinor, 0),
-          pendingIncomeMinor: inRange.filter(tx => tx.kind === "income" && tx.status === "pending").reduce((t, tx) => t + tx.amountMinor, 0),
+          currency,
+          revenueByCurrency,
+          expenseByCurrency,
+          netByCurrency: netByCurrency(revenueByCurrency, expenseByCurrency),
+          pendingIncomeByCurrency: totalsByCurrency(inRange.filter(tx => tx.kind === "income" && tx.status === "pending")),
           byCategory: [...byCategory.entries()].map(([name, value]) => ({ name, value })),
           byMethod: [...byMethod.entries()].map(([name, value]) => ({ name, value })),
           count: inRange.length,
@@ -1547,6 +1601,7 @@ export const businessRouter = router({
           kind: z.enum(["income", "expense"]),
           occurredOn: dateString,
           amountMinor: money.refine(value => value !== 0, "Amount cannot be zero"),
+          currency: z.enum(["USD", "KES"]).optional(),
           clientId: optionalId,
           projectId: optionalId,
           serviceId: optionalId,
@@ -1582,6 +1637,14 @@ export const businessRouter = router({
               status: input.status,
             })
           : null;
+        // A payment lives in its invoice's currency; anything else could not be compared with the balance.
+        if (invoice && input.currency && input.currency !== invoice.currency) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: `${invoice.number} is issued in ${invoice.currency} — record this payment in ${invoice.currency}.`,
+          });
+        }
+        const currency = invoice?.currency ?? input.currency ?? "USD";
         await assertLinks(db, workspace.id, { clientId: input.clientId ?? invoice?.clientId ?? null, projectId: input.projectId });
         // The payment row and the invoice status it drives must commit together.
         const id = await db.transaction(async tx => {
@@ -1594,6 +1657,7 @@ export const businessRouter = router({
             invoiceId: invoice?.id ?? null,
             occurredOn: input.occurredOn,
             amountMinor: input.amountMinor,
+            currency,
             method: input.method ?? null,
             reference: input.reference ?? null,
             description: input.description ?? null,
@@ -1623,6 +1687,7 @@ export const businessRouter = router({
           id: intId,
           occurredOn: dateString.optional(),
           amountMinor: money.optional(),
+          currency: z.enum(["USD", "KES"]).optional(),
           category: shortText(80),
           method: shortText(40),
           reference: shortText(120),
@@ -1644,7 +1709,19 @@ export const businessRouter = router({
           .limit(1);
         if (!existing) throw new TRPCError({ code: "NOT_FOUND", message: "Transaction not found" });
         const patch: Record<string, unknown> = {};
-        for (const key of ["occurredOn", "amountMinor", "category", "method", "reference", "description", "status", "clientId", "projectId", "invoiceId"] as const) {
+        for (const key of [
+          "occurredOn",
+          "amountMinor",
+          "currency",
+          "category",
+          "method",
+          "reference",
+          "description",
+          "status",
+          "clientId",
+          "projectId",
+          "invoiceId",
+        ] as const) {
           if (input[key] !== undefined) patch[key] = input[key];
         }
         if (Object.keys(patch).length === 0) return { ok: true };
@@ -1665,6 +1742,7 @@ export const businessRouter = router({
           // The payment follows its invoice, so its client can never drift away from it.
           patch.clientId = invoice.clientId;
           patch.invoiceId = invoice.id;
+          patch.currency = invoice.currency;
         }
         await db.update(transactions).set(patch).where(eq(transactions.id, input.id));
         // Both the invoice a payment left and the one it joined need their status re-derived.
@@ -2187,6 +2265,8 @@ export const businessRouter = router({
             invoiceId: doc.id,
             occurredOn: input.occurredOn,
             amountMinor: input.amountMinor,
+            // The receipt is money in the invoice's own currency, so the two stay comparable.
+            currency: doc.currency,
             method: input.method ?? null,
             reference: input.reference ?? null,
             description: `Payment for ${doc.number}`,
@@ -2228,23 +2308,28 @@ export const businessRouter = router({
       const serviceMap = new Map(serviceRows.map(service => [service.id, service.name]));
       const clientMap = new Map(clientRows.map(client => [client.id, client.name]));
 
+      // Daily flow and category splits follow the currency most money is in; the totals stay split.
+      const currency = dominantCurrency([...income, ...expenses]);
+      const chartIncome = income.filter(tx => currencyOf(tx.currency) === currency);
+      const chartExpenses = expenses.filter(tx => currencyOf(tx.currency) === currency);
+
       const expenseByCategory = new Map<string, number>();
-      for (const tx of expenses) {
+      for (const tx of chartExpenses) {
         const key = tx.category || "Other expenses";
         expenseByCategory.set(key, (expenseByCategory.get(key) ?? 0) + tx.amountMinor);
       }
       const revenueByService = new Map<string, number>();
-      for (const tx of income) {
+      for (const tx of chartIncome) {
         const key = tx.serviceId ? serviceMap.get(tx.serviceId) ?? "Unassigned" : "Unassigned";
         revenueByService.set(key, (revenueByService.get(key) ?? 0) + tx.amountMinor);
       }
       const daily = new Map<string, { date: string; revenue: number; expenses: number }>();
-      for (const tx of income) {
+      for (const tx of chartIncome) {
         const entry = daily.get(tx.occurredOn) ?? { date: tx.occurredOn, revenue: 0, expenses: 0 };
         entry.revenue += tx.amountMinor;
         daily.set(tx.occurredOn, entry);
       }
-      for (const tx of expenses) {
+      for (const tx of chartExpenses) {
         const entry = daily.get(tx.occurredOn) ?? { date: tx.occurredOn, revenue: 0, expenses: 0 };
         entry.expenses += tx.amountMinor;
         daily.set(tx.occurredOn, entry);
@@ -2253,12 +2338,14 @@ export const businessRouter = router({
       return {
         range: input,
         totals: {
-          revenueMinor: income.reduce((t, tx) => t + tx.amountMinor, 0),
-          expenseMinor: expenses.reduce((t, tx) => t + tx.amountMinor, 0),
-          netMinor: income.reduce((t, tx) => t + tx.amountMinor, 0) - expenses.reduce((t, tx) => t + tx.amountMinor, 0),
+          currency,
+          revenueByCurrency: totalsByCurrency(income),
+          expenseByCurrency: totalsByCurrency(expenses),
+          netByCurrency: netByCurrency(totalsByCurrency(income), totalsByCurrency(expenses)),
           incomeCount: income.length,
           expenseCount: expenses.length,
         },
+        outstandingByCurrency: balancesByCurrency(openInvoices(docs), paid),
         expenseByCategory: [...expenseByCategory.entries()].map(([name, value]) => ({ name, value })).sort((a, b) => b.value - a.value),
         revenueByService: [...revenueByService.entries()].map(([name, value]) => ({ name, value })).sort((a, b) => b.value - a.value),
         daily: [...daily.values()].sort((a, b) => a.date.localeCompare(b.date)),
@@ -2274,6 +2361,7 @@ export const businessRouter = router({
           .map(doc => ({
             id: doc.id,
             number: doc.number,
+            currency: doc.currency,
             clientId: doc.clientId,
             clientName: clientMap.get(doc.clientId) ?? "Unknown client",
             dueDate: doc.dueDate,
@@ -2484,10 +2572,11 @@ export const businessRouter = router({
         },
         role,
         money: {
-          revenueMinor: fin.revenueMinor,
-          expenseMinor: fin.expenseMinor,
-          netMinor: fin.netMinor,
-          outstandingMinor: fin.outstandingMinor,
+          currency: fin.currency,
+          revenueByCurrency: fin.revenueByCurrency,
+          expenseByCurrency: fin.expenseByCurrency,
+          netByCurrency: fin.netByCurrency,
+          outstandingByCurrency: fin.outstandingByCurrency,
           invoiceCount: fin.invoiceCount,
           paidInvoiceCount: fin.paidInvoiceCount,
         },

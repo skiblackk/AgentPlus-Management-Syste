@@ -3,7 +3,7 @@ import { useLocation, useSearch } from "wouter";
 import { ArrowDownLeft, ArrowUpRight, Download, Landmark, Pencil, Plus, Receipt, Search, Trash2, Wallet } from "lucide-react";
 import { toast } from "sonner";
 import { trpc } from "@/lib/trpc";
-import { EXPENSE_CATEGORIES, PAYMENT_METHODS, downloadCsv, money, monthStartIso, shortDate, todayIso, yearStartIso } from "../format";
+import { DOCUMENT_CURRENCIES, EXPENSE_CATEGORIES, PAYMENT_METHODS, downloadCsv, moneyEach, moneyIn, monthStartIso, shortDate, todayIso, yearStartIso } from "../format";
 import { ActionMenu, Badge, Button, Card, Empty, Field, Input, Loading, Modal, PageHeader, Select, StatusBadge, Textarea, cls } from "../ui";
 
 type Kind = "income" | "expense";
@@ -61,6 +61,7 @@ export default function Finance() {
     kind: (newKind === "expense" ? "expense" : "income") as Kind,
     occurredOn: todayIso(),
     amount: "",
+    currency: "USD" as "USD" | "KES",
     clientId: presetClient,
     projectId: presetProject,
     serviceId: "",
@@ -75,6 +76,7 @@ export default function Finance() {
   const [draft, setDraft] = useState({
     occurredOn: todayIso(),
     amount: "",
+    currency: "USD" as "USD" | "KES",
     clientId: "",
     projectId: "",
     invoiceId: "",
@@ -161,6 +163,7 @@ export default function Finance() {
     kind: form.kind,
     occurredOn: form.occurredOn,
     amountMinor: Math.round(Number(form.amount || 0) * 100),
+    currency: form.currency,
     clientId: form.clientId ? Number(form.clientId) : null,
     projectId: form.projectId ? Number(form.projectId) : null,
     serviceId: form.serviceId ? Number(form.serviceId) : null,
@@ -174,8 +177,10 @@ export default function Finance() {
   });
 
   const exportCsv = () => {
+    const totalRows = (label: string, list: { currency: string; amountMinor: number }[] | undefined) =>
+      (list ?? []).map(row => ["Totals", "", "", "", "", "", "", "", `${label} (${row.currency})`, row.currency, (row.amountMinor / 100).toFixed(2)]);
     downloadCsv(`agentplus-transactions-${range.from}-to-${range.to}.csv`, [
-      ["Date", "Type", "Description", "Client", "Project", "Category", "Method", "Reference", "Status", "Amount (USD)"],
+      ["Date", "Type", "Description", "Client", "Project", "Category", "Method", "Reference", "Status", "Currency", "Amount"],
       ...rows.map(tx => [
         tx.occurredOn,
         tx.kind,
@@ -186,12 +191,13 @@ export default function Finance() {
         tx.method ?? "",
         tx.reference ?? "",
         tx.status,
+        tx.currency,
         (tx.amountMinor / 100).toFixed(2),
       ]),
       [],
-      ["Totals", "", "", "", "", "", "", "", "Revenue", ((totals?.revenueMinor ?? 0) / 100).toFixed(2)],
-      ["Totals", "", "", "", "", "", "", "", "Expenses", ((totals?.expenseMinor ?? 0) / 100).toFixed(2)],
-      ["Totals", "", "", "", "", "", "", "", "Net", (((totals?.revenueMinor ?? 0) - (totals?.expenseMinor ?? 0)) / 100).toFixed(2)],
+      ...totalRows("Revenue", totals?.revenueByCurrency),
+      ...totalRows("Expenses", totals?.expenseByCurrency),
+      ...totalRows("Net", totals?.netByCurrency),
     ]);
     toast.success("CSV exported");
   };
@@ -202,6 +208,8 @@ export default function Finance() {
     setDraft({
       occurredOn: tx.occurredOn,
       amount: (tx.amountMinor / 100).toFixed(2),
+      // A row keeps the currency it was recorded in; only an invoice-linked row is forced to follow it.
+      currency: (tx.currency === "KES" ? "KES" : "USD") as "USD" | "KES",
       clientId: tx.clientId ? String(tx.clientId) : "",
       projectId: tx.projectId ? String(tx.projectId) : "",
       invoiceId: tx.invoiceId ? String(tx.invoiceId) : "",
@@ -238,18 +246,18 @@ export default function Finance() {
         <article className="bx-stat">
           <span className="bx-stat-accent green" />
           <div className="bx-stat-label"><ArrowUpRight size={13} /> Revenue received</div>
-          <div className="bx-stat-value">{money(totals?.revenueMinor ?? 0)}</div>
-          <div className="bx-stat-note">{totals?.count ?? 0} transactions in range · pending {money(totals?.pendingIncomeMinor ?? 0)}</div>
+          <div className="bx-stat-value">{moneyEach(totals?.revenueByCurrency, row => row.amountMinor)}</div>
+          <div className="bx-stat-note">{totals?.count ?? 0} transactions in range · pending {moneyEach(totals?.pendingIncomeByCurrency, row => row.amountMinor)}</div>
         </article>
         <article className="bx-stat">
           <span className="bx-stat-accent red" />
           <div className="bx-stat-label"><ArrowDownLeft size={13} /> Expenses</div>
-          <div className="bx-stat-value">{money(totals?.expenseMinor ?? 0)}</div>
+          <div className="bx-stat-value">{moneyEach(totals?.expenseByCurrency, row => row.amountMinor)}</div>
           <div className="bx-stat-note">{totals?.byCategory.length ?? 0} categories used</div>
         </article>
         <article className="bx-stat">
           <div className="bx-stat-label"><Landmark size={13} /> Net result</div>
-          <div className="bx-stat-value">{money((totals?.revenueMinor ?? 0) - (totals?.expenseMinor ?? 0))}</div>
+          <div className="bx-stat-value">{moneyEach(totals?.netByCurrency, row => row.amountMinor)}</div>
           <div className="bx-stat-note">Revenue less expenses, refunds excluded</div>
         </article>
         <article className="bx-stat">
@@ -340,7 +348,7 @@ export default function Finance() {
                     </td>
                     <td><StatusBadge status={tx.status} /></td>
                     <td className="right num" style={{ color: tx.kind === "income" ? "var(--bx-green)" : "var(--bx-red)", fontWeight: 600 }}>
-                      {tx.kind === "income" ? "+" : "−"}{money(tx.amountMinor)}
+                      {tx.kind === "income" ? "+" : "−"}{moneyIn(tx.amountMinor, tx.currency)}
                     </td>
                     <td className="right">
                       <div style={{ display: "flex", gap: 2, justifyContent: "flex-end" }}>
@@ -368,7 +376,7 @@ export default function Finance() {
                 const max = Math.max(...summary.data!.byCategory.map(entry => entry.value), 1);
                 return (
                   <li key={row.name}>
-                    <div className="bx-barlist-top"><span>{row.name}</span><b>{money(row.value)}</b></div>
+                    <div className="bx-barlist-top"><span>{row.name}</span><b>{moneyIn(row.value, summary.data.currency)}</b></div>
                     <div className="bx-barlist-track"><i style={{ width: `${Math.round((row.value / max) * 100)}%`, background: "var(--bx-red)" }} /></div>
                   </li>
                 );
@@ -384,7 +392,7 @@ export default function Finance() {
                   const max = Math.max(...summary.data!.byMethod.map(entry => entry.value), 1);
                   return (
                     <li key={row.name}>
-                      <div className="bx-barlist-top"><span>{row.name}</span><b>{money(row.value)}</b></div>
+                      <div className="bx-barlist-top"><span>{row.name}</span><b>{moneyIn(row.value, summary.data.currency)}</b></div>
                       <div className="bx-barlist-track"><i style={{ width: `${Math.round((row.value / max) * 100)}%`, background: "var(--bx-green)" }} /></div>
                     </li>
                   );
@@ -423,7 +431,12 @@ export default function Finance() {
               </Select>
             </Field>
             <Field label="Date *"><Input type="date" value={form.occurredOn} onChange={event => setForm({ ...form, occurredOn: event.target.value })} /></Field>
-            <Field label="Amount (USD) *"><Input type="number" min="0" step="0.01" value={form.amount} onChange={event => setForm({ ...form, amount: event.target.value })} placeholder="0.00" /></Field>
+            <Field label={`Amount (${form.currency}) *`}><Input type="number" min="0" step="0.01" value={form.amount} onChange={event => setForm({ ...form, amount: event.target.value })} placeholder="0.00" /></Field>
+            <Field label="Currency" hint={form.invoiceId ? "Follows the invoice" : "Amounts are not converted"}>
+              <Select value={form.currency} onChange={event => setForm({ ...form, currency: event.target.value as "USD" | "KES" })}>
+                {DOCUMENT_CURRENCIES.map(currency => <option key={currency.value} value={currency.value}>{currency.label}</option>)}
+              </Select>
+            </Field>
             <Field label="Payment status">
               <Select value={form.status} onChange={event => setForm({ ...form, status: event.target.value as typeof form.status })}>
                 <option value="received">Received</option>
@@ -462,12 +475,13 @@ export default function Finance() {
                         ...current,
                         invoiceId: event.target.value,
                         clientId: invoice ? String(invoice.clientId) : current.clientId,
+                        currency: invoice ? ((invoice.currency === "KES" ? "KES" : "USD") as "USD" | "KES") : current.currency,
                       }));
                     }}
                   >
                     <option value="">{form.clientId ? "Not linked" : "Choose a client first"}</option>
                     {invoiceOptions(form.clientId).map(invoice => (
-                      <option key={invoice.id} value={invoice.id}>{invoice.number} · {money(invoice.balanceMinor)} left</option>
+                      <option key={invoice.id} value={invoice.id}>{invoice.number} · {moneyIn(invoice.balanceMinor, invoice.currency)} left</option>
                     ))}
                   </Select>
                 </Field>
@@ -518,6 +532,7 @@ export default function Finance() {
                   id: editing,
                   occurredOn: draft.occurredOn,
                   amountMinor: Math.round(Number(draft.amount) * 100),
+                  currency: draft.currency,
                   clientId: draft.clientId ? Number(draft.clientId) : null,
                   projectId: draft.projectId ? Number(draft.projectId) : null,
                   category: draft.category || null,
@@ -536,7 +551,12 @@ export default function Finance() {
         >
           <div className="bx-form-grid">
             <Field label="Date"><Input type="date" value={draft.occurredOn} onChange={event => setDraft({ ...draft, occurredOn: event.target.value })} /></Field>
-            <Field label="Amount (USD)"><Input type="number" min="0" step="0.01" value={draft.amount} onChange={event => setDraft({ ...draft, amount: event.target.value })} /></Field>
+            <Field label={`Amount (${draft.currency})`}><Input type="number" min="0" step="0.01" value={draft.amount} onChange={event => setDraft({ ...draft, amount: event.target.value })} /></Field>
+            <Field label="Currency">
+              <Select value={draft.currency} onChange={event => setDraft({ ...draft, currency: event.target.value as "USD" | "KES" })}>
+                {DOCUMENT_CURRENCIES.map(currency => <option key={currency.value} value={currency.value}>{currency.value}</option>)}
+              </Select>
+            </Field>
             <Field label="Status">
               <Select value={draft.status} onChange={event => setDraft({ ...draft, status: event.target.value as typeof draft.status })}>
                 <option value="received">Received</option>
@@ -567,12 +587,13 @@ export default function Finance() {
                     ...current,
                     invoiceId: event.target.value,
                     clientId: invoice ? String(invoice.clientId) : current.clientId,
+                    currency: invoice ? ((invoice.currency === "KES" ? "KES" : "USD") as "USD" | "KES") : current.currency,
                   }));
                 }}
               >
                 <option value="">{draft.clientId ? "Not linked" : "Choose a client first"}</option>
                 {invoiceOptions(draft.clientId).map(invoice => (
-                  <option key={invoice.id} value={invoice.id}>{invoice.number} · {money(invoice.balanceMinor)} left</option>
+                  <option key={invoice.id} value={invoice.id}>{invoice.number} · {moneyIn(invoice.balanceMinor, invoice.currency)} left</option>
                 ))}
               </Select>
             </Field>

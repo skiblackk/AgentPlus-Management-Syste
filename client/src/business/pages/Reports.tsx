@@ -3,7 +3,7 @@ import { Download, FileBarChart, Printer } from "lucide-react";
 import { toast } from "sonner";
 import { trpc } from "@/lib/trpc";
 import { BarList, Donut, TrendChart } from "../charts";
-import { downloadCsv, money, monthStartIso, shortDate, todayIso, yearStartIso } from "../format";
+import { downloadCsv, money, moneyEach, moneyIn, monthStartIso, shortDate, todayIso, yearStartIso } from "../format";
 import { ActionMenu, Button, Card, Empty, Input, Loading, PageHeader, Select, StatusBadge } from "../ui";
 
 const REPORT_PERIODS = [
@@ -51,30 +51,30 @@ export default function Reports() {
       ["Period", `${data.range.from} to ${data.range.to}`],
       [],
       ["Summary"],
-      ["Revenue received (USD)", (data.totals.revenueMinor / 100).toFixed(2)],
-      ["Expenses (USD)", (data.totals.expenseMinor / 100).toFixed(2)],
-      ["Net result (USD)", (data.totals.netMinor / 100).toFixed(2)],
+      ...data.totals.revenueByCurrency.map(row => [`Revenue received (${row.currency})`, (row.amountMinor / 100).toFixed(2)]),
+      ...data.totals.expenseByCurrency.map(row => [`Expenses (${row.currency})`, (row.amountMinor / 100).toFixed(2)]),
+      ...data.totals.netByCurrency.map(row => [`Net result (${row.currency})`, (row.amountMinor / 100).toFixed(2)]),
       ["Income transactions", data.totals.incomeCount],
       ["Expense transactions", data.totals.expenseCount],
       [],
-      ["Expenses by category", "Amount (USD)"],
+      ["Expenses by category", `Amount (${data.totals.currency})`],
       ...data.expenseByCategory.map(row => [row.name, (row.value / 100).toFixed(2)]),
       [],
-      ["Revenue by service", "Amount (USD)"],
+      ["Revenue by service", `Amount (${data.totals.currency})`],
       ...data.revenueByService.map(row => [row.name, (row.value / 100).toFixed(2)]),
       [],
-      ["Daily cash flow", "Revenue (USD)", "Expenses (USD)"],
+      ["Daily cash flow", `Revenue (${data.totals.currency})`, `Expenses (${data.totals.currency})`],
       ...data.daily.map(row => [row.date, (row.revenue / 100).toFixed(2), (row.expenses / 100).toFixed(2)]),
       [],
-      ["Outstanding invoices", "Client", "Due", "Total (USD)", "Paid (USD)", "Balance (USD)", "Overdue"],
-      ...data.outstanding.map(row => [row.number, row.clientName, row.dueDate ?? "", (row.totalMinor / 100).toFixed(2), (row.paidMinor / 100).toFixed(2), (row.balanceMinor / 100).toFixed(2), row.overdue ? "yes" : "no"]),
+      ["Outstanding invoices", "Client", "Due", "Currency", "Total", "Paid", "Balance", "Overdue"],
+      ...data.outstanding.map(row => [row.number, row.clientName, row.dueDate ?? "", row.currency, (row.totalMinor / 100).toFixed(2), (row.paidMinor / 100).toFixed(2), (row.balanceMinor / 100).toFixed(2), row.overdue ? "yes" : "no"]),
       [],
       ["Project profitability", "Client", "Status", "Budget (USD)", "Received (USD)", "Expenses (USD)", "Margin (USD)"],
       ...data.projectProfitability.map(row => [row.code, row.clientName, row.status, (row.budgetMinor / 100).toFixed(2), (row.receivedMinor / 100).toFixed(2), (row.expenseMinor / 100).toFixed(2), (row.marginMinor / 100).toFixed(2)]),
       [],
       ["Transactions"],
-      ["Date", "Type", "Description", "Client", "Service", "Status", "Amount (USD)"],
-      ...data.transactions.map(tx => [tx.occurredOn, tx.kind, tx.description ?? "", tx.clientName ?? "", tx.serviceName ?? "", tx.status, (tx.amountMinor / 100).toFixed(2)]),
+      ["Date", "Type", "Description", "Client", "Service", "Status", "Currency", "Amount"],
+      ...data.transactions.map(tx => [tx.occurredOn, tx.kind, tx.description ?? "", tx.clientName ?? "", tx.serviceName ?? "", tx.status, tx.currency, (tx.amountMinor / 100).toFixed(2)]),
       [],
       ["New clients"],
       ["Client ID", "Name", "Category", "Added"],
@@ -91,8 +91,10 @@ export default function Reports() {
   if (!query.data) return null;
 
   const data = query.data;
-  const margin = data.totals.revenueMinor > 0 ? Math.round((data.totals.netMinor / data.totals.revenueMinor) * 100) : 0;
-  const outstandingTotal = data.outstanding.reduce((total, row) => total + row.balanceMinor, 0);
+  const revenueRow = data.totals.revenueByCurrency.find(row => row.currency === data.totals.currency);
+  const netRow = data.totals.netByCurrency.find(row => row.currency === data.totals.currency);
+  const margin =
+    revenueRow && revenueRow.amountMinor > 0 ? Math.round(((netRow?.amountMinor ?? 0) / revenueRow.amountMinor) * 100) : 0;
 
   return (
     <>
@@ -107,7 +109,7 @@ export default function Reports() {
           <span>Generated {new Date().toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" })}</span>
         </div>
         <h2>Business report</h2>
-        <p>{periodLabel} · {shortDate(range.from)} – {shortDate(range.to)} · figures in USD</p>
+        <p>{periodLabel} · {shortDate(range.from)} – {shortDate(range.to)} · charts and splits in {data.totals.currency}, totals per currency</p>
       </div>
 
       <PageHeader
@@ -143,24 +145,24 @@ export default function Reports() {
         <article className="bx-stat">
           <span className="bx-stat-accent green" />
           <div className="bx-stat-label">Revenue received</div>
-          <div className="bx-stat-value">{money(data.totals.revenueMinor)}</div>
+          <div className="bx-stat-value">{moneyEach(data.totals.revenueByCurrency, row => row.amountMinor)}</div>
           <div className="bx-stat-note">{data.totals.incomeCount} income transactions</div>
         </article>
         <article className="bx-stat">
           <span className="bx-stat-accent red" />
           <div className="bx-stat-label">Expenses</div>
-          <div className="bx-stat-value">{money(data.totals.expenseMinor)}</div>
+          <div className="bx-stat-value">{moneyEach(data.totals.expenseByCurrency, row => row.amountMinor)}</div>
           <div className="bx-stat-note">{data.totals.expenseCount} expense transactions</div>
         </article>
         <article className="bx-stat">
           <div className="bx-stat-label">Net result</div>
-          <div className="bx-stat-value">{money(data.totals.netMinor)}</div>
-          <div className="bx-stat-note">{data.totals.revenueMinor > 0 ? `${margin}% margin` : "No revenue in period"}</div>
+          <div className="bx-stat-value">{moneyEach(data.totals.netByCurrency, row => row.amountMinor)}</div>
+          <div className="bx-stat-note">{revenueRow && revenueRow.amountMinor > 0 ? `${margin}% margin` : "No revenue in period"}</div>
         </article>
         <article className="bx-stat">
           <span className="bx-stat-accent amber" />
           <div className="bx-stat-label">Outstanding</div>
-          <div className="bx-stat-value">{money(outstandingTotal)}</div>
+          <div className="bx-stat-value">{moneyEach(data.outstandingByCurrency, row => row.amountMinor)}</div>
           <div className="bx-stat-note">{data.outstanding.filter(row => row.overdue).length} overdue of {data.outstanding.length} open</div>
         </article>
       </div>
@@ -202,9 +204,9 @@ export default function Reports() {
                     <td className="strong">{row.number} {row.overdue && <StatusBadge status="overdue" />}</td>
                     <td>{row.clientName}</td>
                     <td className="num">{shortDate(row.dueDate)}</td>
-                    <td className="right num">{money(row.totalMinor)}</td>
-                    <td className="right num">{money(row.paidMinor)}</td>
-                    <td className="right num" style={{ color: "var(--bx-amber)", fontWeight: 600 }}>{money(row.balanceMinor)}</td>
+                    <td className="right num">{moneyIn(row.totalMinor, row.currency)}</td>
+                    <td className="right num">{moneyIn(row.paidMinor, row.currency)}</td>
+                    <td className="right num" style={{ color: "var(--bx-amber)", fontWeight: 600 }}>{moneyIn(row.balanceMinor, row.currency)}</td>
                   </tr>
                 ))}
               </tbody>
@@ -254,7 +256,7 @@ export default function Reports() {
                     <td>{tx.clientName ?? "—"}</td>
                     <td>{tx.serviceName ?? "—"}</td>
                     <td><StatusBadge status={tx.status} /></td>
-                    <td className="right num">{money(tx.amountMinor)}</td>
+                    <td className="right num">{moneyIn(tx.amountMinor, tx.currency)}</td>
                   </tr>
                 ))}
               </tbody>

@@ -17,7 +17,7 @@ import {
 import { trpc } from "@/lib/trpc";
 import { toast } from "sonner";
 import { Donut, TrendChart, BarList, Columns } from "../charts";
-import { compactMoney, money, monthLabel, shortDate, todayIso } from "../format";
+import { compactMoney, money, moneyEach, monthLabel, shortDate, todayIso } from "../format";
 import { Button, Card, Empty, Loading, Progress, StatusBadge } from "../ui";
 
 const iconFor = (kind: string) => {
@@ -47,7 +47,10 @@ export default function Dashboard() {
 
   const data = query.data;
   const finance = data.finance;
-  const margin = finance && finance.revenueMinor > 0 ? Math.round((finance.netMinor / finance.revenueMinor) * 100) : 0;
+  const revenueRow = finance?.revenueByCurrency.find(row => row.currency === finance.currency);
+  const netRow = finance?.netByCurrency.find(row => row.currency === finance.currency);
+  const margin =
+    revenueRow && revenueRow.amountMinor > 0 ? Math.round(((netRow?.amountMinor ?? 0) / revenueRow.amountMinor) * 100) : 0;
   const business = data.business;
   const today = todayIso();
 
@@ -82,25 +85,25 @@ export default function Dashboard() {
             <article className="bx-stat">
               <span className="bx-stat-accent green" />
               <div className="bx-stat-label"><CircleDollarSign size={13} /> Total revenue</div>
-              <div className="bx-stat-value">{money(finance.revenueMinor)}</div>
+              <div className="bx-stat-value">{moneyEach(finance.revenueByCurrency, row => row.amountMinor)}</div>
               <div className="bx-stat-note"><TrendingUp size={12} /> Cash received, unpaid invoices excluded</div>
             </article>
             <article className="bx-stat">
               <span className="bx-stat-accent blue" />
               <div className="bx-stat-label"><Wallet size={13} /> Total expenses</div>
-              <div className="bx-stat-value">{money(finance.expenseMinor)}</div>
+              <div className="bx-stat-value">{moneyEach(finance.expenseByCurrency, row => row.amountMinor)}</div>
               <div className="bx-stat-note"><TrendingDown size={12} /> All recorded business spend</div>
             </article>
             <article className="bx-stat">
-              <span className={finance.netMinor >= 0 ? "bx-stat-accent" : "bx-stat-accent red"} />
+              <span className={(netRow?.amountMinor ?? 0) >= 0 ? "bx-stat-accent" : "bx-stat-accent red"} />
               <div className="bx-stat-label"><Landmark size={13} /> Net operating result</div>
-              <div className="bx-stat-value">{money(finance.netMinor)}</div>
-              <div className="bx-stat-note">{finance.revenueMinor > 0 ? `${margin}% margin on received revenue` : "No revenue recorded yet"}</div>
+              <div className="bx-stat-value">{moneyEach(finance.netByCurrency, row => row.amountMinor)}</div>
+              <div className="bx-stat-note">{revenueRow && revenueRow.amountMinor > 0 ? `${margin}% margin on received revenue` : "No revenue recorded yet"}</div>
             </article>
             <article className="bx-stat">
               <span className="bx-stat-accent amber" />
               <div className="bx-stat-label"><FileText size={13} /> Outstanding receivables</div>
-              <div className="bx-stat-value">{money(finance.outstandingMinor)}</div>
+              <div className="bx-stat-value">{moneyEach(finance.outstandingByCurrency, row => row.amountMinor)}</div>
               <div className="bx-stat-note">
                 {finance.overdueCount > 0 ? `${finance.overdueCount} invoice${finance.overdueCount === 1 ? "" : "s"} overdue` : "No overdue invoices"}
               </div>
@@ -111,7 +114,7 @@ export default function Dashboard() {
             <Card
               className="bx-span-2"
               title="Revenue vs expenses"
-              subtitle="Last six months of recorded cash flow"
+              subtitle={`Last six months of recorded cash flow in ${finance.currency}`}
               actions={<Link href="/reports" className="bx-btn bx-btn-ghost bx-btn-sm">Detailed report <ArrowUpRight size={13} /></Link>}
             >
               {data.hasData.transactions ? (
@@ -134,10 +137,10 @@ export default function Dashboard() {
           </div>
 
           <div className="bx-grid bx-grid-3" style={{ marginTop: 14 }}>
-            <Card title="Expense breakdown" subtitle="Where the money went">
+            <Card title="Expense breakdown" subtitle={`Where the ${finance.currency} money went`}>
               <Donut data={finance.expenseBreakdown} />
             </Card>
-            <Card title="Revenue by service" subtitle="Received income, by catalogue service">
+            <Card title="Revenue by service" subtitle={`Received ${finance.currency} income, by catalogue service`}>
               <BarList data={finance.revenueByService} empty="Link income to a service to see the split." limit={5} />
             </Card>
             <Card title="Client acquisition" subtitle="New client records per month">

@@ -27,6 +27,16 @@ export const moneyIn = (minor: number | null | undefined, currency?: string | nu
   return `${mark} ${value.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 };
 
+/**
+ * Several currencies side by side, e.g. "$1,200.00 · KSh 90,000.00".
+ * Amounts in different currencies are listed, never added together.
+ */
+export const moneyEach = <T extends { currency: string }>(
+  rows: T[] | null | undefined,
+  pick: (row: T) => number,
+  empty: string = money(0)
+): string => (rows && rows.length > 0 ? rows.map(row => moneyIn(pick(row), row.currency)).join(" · ") : empty);
+
 /** Published catalogue prices: whole dollars render without cents ($250), anything with cents keeps them. */
 const PRICE_WHOLE = new Intl.NumberFormat("en-US", {
   style: "currency",
