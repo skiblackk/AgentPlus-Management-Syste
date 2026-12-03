@@ -10,6 +10,23 @@ export const CURRENCY = new Intl.NumberFormat("en-US", {
 
 export const money = (minor: number | null | undefined): string => CURRENCY.format(Number(minor ?? 0) / 100);
 
+/** The currencies a document can be issued in; USD keeps the dashboard's dollar formatting. */
+export const DOCUMENT_CURRENCIES = [
+  { value: "USD", label: "USD — US Dollar", mark: "$" },
+  { value: "KES", label: "KSh — Kenyan Shilling", mark: "KSh" },
+] as const;
+
+const DOCUMENT_MARKS: Record<string, string> = { USD: "$", KES: "KSh", GBP: "GBP", EUR: "EUR", AED: "AED", ZAR: "ZAR" };
+
+/** Money in the currency the document itself was written in, e.g. "KSh 90,000.00". */
+export const moneyIn = (minor: number | null | undefined, currency?: string | null): string => {
+  const code = (currency ?? "USD").toUpperCase();
+  if (code === "USD") return money(minor);
+  const value = Number(minor ?? 0) / 100;
+  const mark = DOCUMENT_MARKS[code] ?? code;
+  return `${mark} ${value.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+};
+
 /** Published catalogue prices: whole dollars render without cents ($250), anything with cents keeps them. */
 const PRICE_WHOLE = new Intl.NumberFormat("en-US", {
   style: "currency",

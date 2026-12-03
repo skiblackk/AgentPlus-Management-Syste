@@ -20,7 +20,7 @@ import {
   workspaceMembers,
   workspaces,
 } from "../drizzle/schema";
-import { renderDocumentPdf } from "./documentsPdf";
+import { formatAmount, renderDocumentPdf } from "./documentsPdf";
 import { ensureWorkspace, forgetWorkspaceCache } from "./workspace";
 import { protectedProcedure, publicProcedure, router } from "./_core/trpc";
 import { ENV } from "./_core/env";
@@ -599,6 +599,8 @@ const projectStatus = z.enum([
 ]);
 const documentType = z.enum(["quotation", "invoice", "receipt", "statement", "proposal"]);
 const documentStatus = z.enum(["draft", "sent", "partial", "paid", "overdue", "void"]);
+/** The currencies a customer-facing document can be written in. Stored amounts are not converted. */
+const documentCurrency = z.enum(["USD", "KES"]);
 
 export const businessRouter = router({
   /* ---------------- identity ---------------- */
@@ -1826,7 +1828,7 @@ export const businessRouter = router({
         paidMinor = invoices.reduce((total, row) => total + (paidMap.get(row.id) ?? 0), 0);
         summaryLines = [
           { label: "Invoices issued", value: String(invoices.length) },
-          { label: "Balance owing", value: `USD ${(Math.max(0, totalMinor - paidMinor) / 100).toLocaleString("en-US", { minimumFractionDigits: 2 })}` },
+          { label: "Balance owing", value: formatAmount(Math.max(0, totalMinor - paidMinor), doc.currency) },
         ];
       }
 
@@ -1836,6 +1838,7 @@ export const businessRouter = router({
         issueDate: doc.issueDate,
         dueDate: doc.dueDate,
         status: doc.status,
+        currency: doc.currency,
         company: { name: workspace.name, website: workspace.websiteUrl, logoUrl: workspace.logoUrl ?? null },
         client: {
           name: client.name,
@@ -1863,6 +1866,7 @@ export const businessRouter = router({
       .input(
         z.object({
           type: documentType.default("invoice"),
+          currency: documentCurrency.default("USD"),
           clientId: intId,
           projectId: optionalId,
           issueDate: dateString,
@@ -1912,6 +1916,7 @@ export const businessRouter = router({
           const [inserted] = await tx.insert(documents).values({
             workspaceId: workspace.id,
             type: input.type,
+            currency: input.currency,
             number: `TMP-${Date.now().toString(36).toUpperCase()}`,
             clientId: input.clientId,
             projectId: input.projectId ?? null,
@@ -1954,6 +1959,7 @@ export const businessRouter = router({
       .input(
         z.object({
           id: intId,
+          currency: documentCurrency.optional(),
           clientId: intId.optional(),
           projectId: optionalId,
           issueDate: dateString.optional(),
@@ -2043,6 +2049,7 @@ export const businessRouter = router({
           await tx
             .update(documents)
             .set({
+              currency: input.currency ?? doc.currency,
               clientId,
               projectId,
               issueDate: input.issueDate ?? doc.issueDate,

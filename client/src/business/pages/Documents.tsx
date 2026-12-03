@@ -3,7 +3,7 @@ import { useLocation, useSearch } from "wouter";
 import { Download, FileText, Pencil, Plus, Receipt, Search, Send, Trash2, X } from "lucide-react";
 import { toast } from "sonner";
 import { trpc } from "@/lib/trpc";
-import { DOCUMENT_TYPES, downloadBase64Pdf, money, shortDate, todayIso } from "../format";
+import { DOCUMENT_CURRENCIES, DOCUMENT_TYPES, downloadBase64Pdf, moneyIn, shortDate, todayIso } from "../format";
 import { ActionMenu, Button, Card, Empty, Field, Input, Loading, Modal, PageHeader, Select, StatusBadge, Textarea, cls } from "../ui";
 
 type DocType = (typeof DOCUMENT_TYPES)[number]["value"];
@@ -33,6 +33,7 @@ export default function Documents() {
 
   const [form, setForm] = useState({
     type: (DOCUMENT_TYPES.some(option => option.value === newType) ? newType : "invoice") as DocType,
+    currency: "USD" as "USD" | "KES",
     clientId: presetClient,
     projectId: presetProject,
     issueDate: todayIso(),
@@ -147,6 +148,7 @@ export default function Documents() {
     if (editId) {
       update.mutate({
         id: editId,
+        currency: form.currency,
         clientId: Number(form.clientId),
         projectId: form.projectId ? Number(form.projectId) : null,
         issueDate: form.issueDate,
@@ -161,6 +163,7 @@ export default function Documents() {
     }
     create.mutate({
       type: form.type,
+      currency: form.currency,
       clientId: Number(form.clientId),
       projectId: form.projectId ? Number(form.projectId) : null,
       issueDate: form.issueDate,
@@ -178,6 +181,7 @@ export default function Documents() {
     if (!data) return;
     setForm({
       type: data.document.type as DocType,
+      currency: (data.document.currency === "KES" ? "KES" : "USD") as "USD" | "KES",
       clientId: String(data.document.clientId),
       projectId: data.document.projectId ? String(data.document.projectId) : "",
       issueDate: data.document.issueDate,
@@ -251,9 +255,9 @@ export default function Documents() {
                     <td>{doc.clientName}</td>
                     <td className="num">{shortDate(doc.issueDate)}</td>
                     <td className="num">{shortDate(doc.dueDate)}</td>
-                    <td className="right num">{money(doc.totalMinor)}</td>
-                    <td className="right num" style={{ color: "var(--bx-green)" }}>{money(doc.paidMinor)}</td>
-                    <td className="right num" style={{ color: doc.balanceMinor > 0 ? "var(--bx-amber)" : undefined }}>{money(doc.balanceMinor)}</td>
+                    <td className="right num">{moneyIn(doc.totalMinor, doc.currency)}</td>
+                    <td className="right num" style={{ color: "var(--bx-green)" }}>{moneyIn(doc.paidMinor, doc.currency)}</td>
+                    <td className="right num" style={{ color: doc.balanceMinor > 0 ? "var(--bx-amber)" : undefined }}>{moneyIn(doc.balanceMinor, doc.currency)}</td>
                     <td><StatusBadge status={doc.status} /></td>
                     <td className="right" onClick={event => event.stopPropagation()}>
                       <button className="bx-icon-btn" title="Download PDF" aria-label="Download PDF" onClick={() => pdf.mutate({ id: doc.id })}>
@@ -303,6 +307,11 @@ export default function Documents() {
             </Field>
             <Field label="Issue date *"><Input type="date" value={form.issueDate} onChange={event => setForm({ ...form, issueDate: event.target.value })} /></Field>
             <Field label="Due date"><Input type="date" value={form.dueDate} onChange={event => setForm({ ...form, dueDate: event.target.value })} /></Field>
+            <Field label="Currency">
+              <Select value={form.currency} onChange={event => setForm({ ...form, currency: event.target.value as "USD" | "KES" })}>
+                {DOCUMENT_CURRENCIES.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
+              </Select>
+            </Field>
           </div>
 
           <div className="bx-divider" />
@@ -332,17 +341,17 @@ export default function Documents() {
           </div>
 
           <div className="bx-form-grid" style={{ marginTop: 12 }}>
-            <Field label="Discount (USD)"><Input type="number" min="0" step="0.01" value={form.discount} onChange={event => setForm({ ...form, discount: event.target.value })} placeholder="0.00" /></Field>
+            <Field label={`Discount (${form.currency})`}><Input type="number" min="0" step="0.01" value={form.discount} onChange={event => setForm({ ...form, discount: event.target.value })} placeholder="0.00" /></Field>
             <Field label="Tax / VAT %"><Input type="number" min="0" max="100" value={form.taxPercent} onChange={event => setForm({ ...form, taxPercent: event.target.value })} placeholder="0" /></Field>
             <Field label="Notes" className="full"><Textarea value={form.notes} onChange={event => setForm({ ...form, notes: event.target.value })} placeholder="Scope, validity, terms…" /></Field>
             <Field label="Payment instructions" className="full"><Textarea value={form.paymentInstructions} onChange={event => setForm({ ...form, paymentInstructions: event.target.value })} /></Field>
           </div>
 
           <div className="bx-totals">
-            <div><span>Subtotal</span><b>{money(subtotal)}</b></div>
-            {discountMinor > 0 && <div><span>Discount</span><b>−{money(discountMinor)}</b></div>}
-            {taxPercent > 0 && <div><span>Tax ({taxPercent}%)</span><b>{money(totalMinor - discounted)}</b></div>}
-            <div className="grand"><span>Total</span><b>{money(totalMinor)}</b></div>
+            <div><span>Subtotal</span><b>{moneyIn(subtotal, form.currency)}</b></div>
+            {discountMinor > 0 && <div><span>Discount</span><b>−{moneyIn(discountMinor, form.currency)}</b></div>}
+            {taxPercent > 0 && <div><span>Tax ({taxPercent}%)</span><b>{moneyIn(totalMinor - discounted, form.currency)}</b></div>}
+            <div className="grand"><span>Total</span><b>{moneyIn(totalMinor, form.currency)}</b></div>
           </div>
         </Modal>
       )}
@@ -381,9 +390,9 @@ export default function Documents() {
           ) : (
             <>
               <div className="bx-grid bx-grid-4" style={{ marginBottom: 12 }}>
-                <div><div className="bx-label">Total</div><b>{money(detail.data.document.totalMinor)}</b></div>
-                <div><div className="bx-label">Paid</div><b style={{ color: "var(--bx-green)" }}>{money(detail.data.paidMinor)}</b></div>
-                <div><div className="bx-label">Balance</div><b style={{ color: detail.data.balanceMinor > 0 ? "var(--bx-amber)" : undefined }}>{money(detail.data.balanceMinor)}</b></div>
+                <div><div className="bx-label">Total</div><b>{moneyIn(detail.data.document.totalMinor, detail.data.document.currency)}</b></div>
+                <div><div className="bx-label">Paid</div><b style={{ color: "var(--bx-green)" }}>{moneyIn(detail.data.paidMinor, detail.data.document.currency)}</b></div>
+                <div><div className="bx-label">Balance</div><b style={{ color: detail.data.balanceMinor > 0 ? "var(--bx-amber)" : undefined }}>{moneyIn(detail.data.balanceMinor, detail.data.document.currency)}</b></div>
                 <div><div className="bx-label">Status</div><StatusBadge status={detail.data.document.status} /></div>
               </div>
               <dl className="bx-kv">
@@ -391,6 +400,7 @@ export default function Documents() {
                 <dt>Project</dt><dd>{detail.data.project ? `${detail.data.project.code} · ${detail.data.project.name}` : "Not linked"}</dd>
                 <dt>Issued</dt><dd>{shortDate(detail.data.document.issueDate)}</dd>
                 <dt>Due</dt><dd>{shortDate(detail.data.document.dueDate)}</dd>
+                <dt>Currency</dt><dd>{detail.data.document.currency}</dd>
               </dl>
               <div className="bx-table-wrap" style={{ marginTop: 10 }}>
                 <table className="bx-table">
@@ -400,18 +410,18 @@ export default function Documents() {
                       <tr key={item.id}>
                         <td>{item.description}</td>
                         <td className="right num">{item.quantity}</td>
-                        <td className="right num">{money(item.unitPriceMinor)}</td>
-                        <td className="right num">{money(item.quantity * item.unitPriceMinor)}</td>
+                        <td className="right num">{moneyIn(item.unitPriceMinor, detail.data!.document.currency)}</td>
+                        <td className="right num">{moneyIn(item.quantity * item.unitPriceMinor, detail.data!.document.currency)}</td>
                       </tr>
                     ))}
                   </tbody>
                 </table>
               </div>
               <div className="bx-totals">
-                <div><span>Subtotal</span><b>{money(detail.data.document.subtotalMinor)}</b></div>
-                {detail.data.document.discountMinor > 0 && <div><span>Discount</span><b>−{money(detail.data.document.discountMinor)}</b></div>}
-                {detail.data.document.taxPercent > 0 && <div><span>Tax ({detail.data.document.taxPercent}%)</span><b>{money(detail.data.document.totalMinor - detail.data.document.subtotalMinor + detail.data.document.discountMinor)}</b></div>}
-                <div className="grand"><span>Total</span><b>{money(detail.data.document.totalMinor)}</b></div>
+                <div><span>Subtotal</span><b>{moneyIn(detail.data.document.subtotalMinor, detail.data.document.currency)}</b></div>
+                {detail.data.document.discountMinor > 0 && <div><span>Discount</span><b>−{moneyIn(detail.data.document.discountMinor, detail.data.document.currency)}</b></div>}
+                {detail.data.document.taxPercent > 0 && <div><span>Tax ({detail.data.document.taxPercent}%)</span><b>{moneyIn(detail.data.document.totalMinor - detail.data.document.subtotalMinor + detail.data.document.discountMinor, detail.data.document.currency)}</b></div>}
+                <div className="grand"><span>Total</span><b>{moneyIn(detail.data.document.totalMinor, detail.data.document.currency)}</b></div>
               </div>
               {detail.data.payments.length > 0 && (
                 <>
@@ -420,7 +430,7 @@ export default function Documents() {
                     {detail.data.payments.map(tx => (
                       <li key={tx.id}>
                         <span>{shortDate(tx.occurredOn)} · {tx.method ?? "Payment"}</span>
-                        <b>{money(tx.amountMinor)}</b>
+                        <b>{moneyIn(tx.amountMinor, detail.data!.document.currency)}</b>
                       </li>
                     ))}
                   </ul>
@@ -435,7 +445,7 @@ export default function Documents() {
       {payOpen && detail.data && (
         <Modal
           title="Record payment"
-          subtitle={`${detail.data.document.number} · balance ${money(detail.data.balanceMinor)}`}
+          subtitle={`${detail.data.document.number} · balance ${moneyIn(detail.data.balanceMinor, detail.data.document.currency)}`}
           onClose={() => setPayOpen(false)}
           footer={
             <>
@@ -458,7 +468,7 @@ export default function Documents() {
           }
         >
           <div className="bx-form-grid">
-            <Field label="Amount (USD) *"><Input type="number" min="0" step="0.01" value={payment.amount} onChange={event => setPayment({ ...payment, amount: event.target.value })} /></Field>
+            <Field label={`Amount (${detail.data.document.currency}) *`}><Input type="number" min="0" step="0.01" value={payment.amount} onChange={event => setPayment({ ...payment, amount: event.target.value })} /></Field>
             <Field label="Date"><Input type="date" value={payment.occurredOn} onChange={event => setPayment({ ...payment, occurredOn: event.target.value })} /></Field>
             <Field label="Method"><Input value={payment.method} onChange={event => setPayment({ ...payment, method: event.target.value })} /></Field>
             <Field label="Reference"><Input value={payment.reference} onChange={event => setPayment({ ...payment, reference: event.target.value })} placeholder="Bank reference" /></Field>

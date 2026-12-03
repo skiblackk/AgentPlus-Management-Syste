@@ -1115,7 +1115,7 @@ export const assistantRouter = router({
           discountMinor: 0,
           taxPercent: 0,
           totalMinor: subtotal,
-          notes: "Created with the AI assistant.",
+          notes: null,
           createdBy: userId,
         });
         const id = inserted.insertId;
