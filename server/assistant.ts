@@ -1,5 +1,5 @@
 import { TRPCError } from "@trpc/server";
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, isNull } from "drizzle-orm";
 import { z } from "zod";
 import {
   activities,
@@ -1131,6 +1131,34 @@ export const assistantRouter = router({
             sortOrder: index,
           }))
         );
+        // Pick up payments recorded before this invoice existed for the same client/project.
+        const unlinked = await db
+          .select()
+          .from(transactions)
+          .where(
+            and(
+              eq(transactions.workspaceId, workspace.id),
+              eq(transactions.kind, "income"),
+              eq(transactions.status, "received"),
+              isNull(transactions.invoiceId),
+              eq(transactions.clientId, client.id),
+              isNull(transactions.projectId),
+              eq(transactions.currency, "USD")
+            )
+          );
+        unlinked.sort((a, b) => a.occurredOn.localeCompare(b.occurredOn) || a.id - b.id);
+        let remaining = subtotal;
+        const toLink: number[] = [];
+        for (const txRow of unlinked) {
+          if (txRow.amountMinor <= remaining) {
+            toLink.push(txRow.id);
+            remaining -= txRow.amountMinor;
+          }
+        }
+        for (const paymentId of toLink) {
+          await db.update(transactions).set({ invoiceId: id }).where(eq(transactions.id, paymentId));
+        }
+        if (toLink.length > 0) await syncInvoiceStatus(db, id);
         await db.insert(activities).values({
           workspaceId: workspace.id,
           actorUserId: userId,

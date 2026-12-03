@@ -2022,6 +2022,39 @@ export const businessRouter = router({
               sortOrder: index,
             }))
           );
+
+          // A payment recorded before this invoice existed has no invoice to settle, so it
+          // sits unlinked. When the invoice is created for the same client/project/currency,
+          // pick those receipts up automatically instead of leaving them orphaned.
+          const unlinked = await tx
+            .select()
+            .from(transactions)
+            .where(
+              and(
+                eq(transactions.workspaceId, workspace.id),
+                eq(transactions.kind, "income"),
+                eq(transactions.status, "received"),
+                isNull(transactions.invoiceId),
+                eq(transactions.clientId, input.clientId),
+                input.projectId === undefined || input.projectId === null
+                  ? isNull(transactions.projectId)
+                  : eq(transactions.projectId, input.projectId),
+                eq(transactions.currency, input.currency)
+              )
+            );
+          unlinked.sort((a, b) => a.occurredOn.localeCompare(b.occurredOn) || a.id - b.id);
+          let remaining = total;
+          const toLink: number[] = [];
+          for (const txRow of unlinked) {
+            if (txRow.amountMinor <= remaining) {
+              toLink.push(txRow.id);
+              remaining -= txRow.amountMinor;
+            }
+          }
+          for (const paymentId of toLink) {
+            await tx.update(transactions).set({ invoiceId: documentId }).where(eq(transactions.id, paymentId));
+          }
+          await syncInvoiceStatus(tx, documentId);
           return { id: documentId, number: created };
         });
         await logActivity(db, workspace.id, userId, `${input.type}.created`, `${input.type} ${number} created for ${client.name}`, {
