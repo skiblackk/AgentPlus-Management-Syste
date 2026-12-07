@@ -117,9 +117,11 @@ export default function AppShell({ children }: { children: ReactNode }) {
   const session = trpc.business.session.useQuery(undefined, { enabled: Boolean(auth.user), retry: 1 });
   const notifications = trpc.business.notifications.list.useQuery(undefined, {
     enabled: Boolean(auth.user),
-    // Keep polling while the tab sits in the background: that is exactly when a laptop alert helps.
-    refetchInterval: 30000,
-    refetchIntervalInBackground: true,
+    // A visible tab checks once a minute. A hidden tab keeps its laptop alerts alive, but at a
+    // five-minute cadence: the old 30-second background poll billed 240 invocations an hour for
+    // every open laptop and was the largest source of Fluid CPU on the previous account.
+    refetchInterval: () =>
+      typeof document !== "undefined" && document.visibilityState === "visible" ? 60_000 : 300_000,
   });
   const markRead = trpc.business.notifications.markRead.useMutation({
     onSuccess: () => void notifications.refetch(),
@@ -207,8 +209,8 @@ export default function AppShell({ children }: { children: ReactNode }) {
      link counts unread messages from the same poll the Messages page uses. */
   const messagesOverview = trpc.messages.overview.useQuery(undefined, {
     enabled: Boolean(permissions?.messages),
-    refetchInterval: 30000,
-    refetchIntervalInBackground: true,
+    refetchInterval: () =>
+      typeof document !== "undefined" && document.visibilityState === "visible" ? 60_000 : 300_000,
     retry: false,
   });
   const unreadMessages = messagesOverview.data

@@ -29,6 +29,8 @@ Set these in `.env` locally and in the hosting provider's environment for a depl
 | `GOOGLE_CLIENT_SECRET` | Server-only Google OAuth client secret. Never use a `VITE_` prefix. |
 | `GOOGLE_REDIRECT_URI` | Exact callback URL: `https://<your-domain>/api/integrations/google/callback` (also add `http://localhost:3000/api/integrations/google/callback` for local development). |
 | `INTEGRATION_ENCRYPTION_KEY` | Long random server-only secret (at least 32 characters) used to encrypt Google refresh/access tokens at rest. |
+| `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` / `VAPID_SUBJECT` | Web-push keys for notifications that reach a phone or laptop while AgentPlus is closed. Push is skipped when they are unset. |
+| `MANUS_API_URL` / `MANUS_API_KEY` | Server-only credentials for the research summariser (LLM) and any Manus-hosted storage, maps, image or voice calls. The deterministic assistant does not need them. |
 
 ## Accounts
 
@@ -57,8 +59,11 @@ The connector reads a short upcoming calendar window and recent Drive filenames/
 
 The app deploys as one Serverless Function plus static assets:
 
+- Project `agentplussystem` on Vercel (team `agentplusstoreai-5439`), production branch `main`, production URL https://agentplussystem.vercel.app.
 - `api/[...all].ts` exports the Express app for every `/api/*` request.
 - `pnpm run build:vercel` builds the client into `public/`, which the CDN serves.
-- `vercel.json` sets the build command, the output directory and the SPA fallback to `index.html`.
+- `vercel.json` sets the build command, the output directory, cache/security headers and the SPA fallback to `index.html`.
 
-Set `DATABASE_URL` and `SESSION_SECRET` on the project before the first deploy, and make sure the MySQL host accepts TLS connections from the internet. The first account created on the deployed site becomes the administrator, so sign up yourself before sharing the URL with the team.
+Set `DATABASE_URL` and `SESSION_SECRET` on the project before the first deploy, and make sure the MySQL host accepts TLS connections from the internet: without `DATABASE_URL` the sign-in endpoint answers `503 Sign-in is not configured on this deployment`. Environment changes only reach the running site after a redeploy. The first account created on the deployed site becomes the administrator, so sign up yourself before sharing the URL with the team.
+
+The 2026 account migration and its remaining actions are recorded in [`docs/VERCEL_MIGRATION_AUDIT.md`](docs/VERCEL_MIGRATION_AUDIT.md).

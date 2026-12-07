@@ -1,0 +1,3 @@
+# Internal business workspace: nothing here is public content.
+User-agent: *
+Disallow: /

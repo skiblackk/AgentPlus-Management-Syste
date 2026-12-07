@@ -51,13 +51,15 @@ export default function Messages() {
   const utils = trpc.useUtils();
   const auth = useAuth();
   const meId = auth.user?.id ?? null;
-  const overview = trpc.messages.overview.useQuery(undefined, { refetchInterval: 30000 });
+  // Visible-tab polling only: React Query pauses interval refetches when the tab is hidden, so an
+  // open background tab no longer bills a function invocation every 30 seconds.
+  const overview = trpc.messages.overview.useQuery(undefined, { refetchInterval: 60000 });
   /** null means the team broadcast channel. */
   const [active, setActive] = useState<number | null>(null);
   const [body, setBody] = useState("");
   const [pending, setPending] = useState<{ kind: "image" | "video" | "document"; data: string; mimeType: string; fileName: string }[]>([]);
   const fileInput = useRef<HTMLInputElement | null>(null);
-  const thread = trpc.messages.thread.useQuery({ memberId: active }, { refetchInterval: 15000 });
+  const thread = trpc.messages.thread.useQuery({ memberId: active }, { refetchInterval: 20000 });
   const log = useRef<HTMLDivElement | null>(null);
 
   const send = trpc.messages.send.useMutation({

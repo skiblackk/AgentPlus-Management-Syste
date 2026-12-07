@@ -8,7 +8,18 @@ import App from "./App";
 import { goToSignIn } from "./const";
 import "./index.css";
 
-const queryClient = new QueryClient();
+// Serverless billing is billed per invocation and per active-CPU second, so the browser must not
+// re-ask the API for data it already has. Sixty seconds of freshness removes the repeat requests
+// every page-to-page navigation used to trigger; writes still invalidate the queries they touch.
+const queryClient = new QueryClient({
+  defaultOptions: {
+    queries: {
+      staleTime: 60_000,
+      refetchOnWindowFocus: false,
+      retry: 1,
+    },
+  },
+});
 
 const redirectToLoginIfUnauthorized = (error: unknown) => {
   if (!(error instanceof TRPCClientError)) return;
