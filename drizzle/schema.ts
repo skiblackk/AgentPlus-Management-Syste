@@ -674,7 +674,7 @@ export const aiNews = mysqlTable("aiNews", {
   url: varchar("url", { length: 1000 }).notNull(),
   excerpt: text("excerpt"),
   publishedAt: timestamp("publishedAt").notNull(),
-  fetchedAt: createdAt(),
+  fetchedAt: timestamp("fetchedAt").defaultNow().notNull(),
   /** Plain-English explanation of the story. */
   analysis: text("analysis"),
   /** What it could mean for this specific business. */
