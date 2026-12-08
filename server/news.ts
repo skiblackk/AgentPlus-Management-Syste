@@ -39,6 +39,8 @@ export const MAX_TITLE_LENGTH = 480;
 type Refresh = { at: number; running: Promise<number> };
 const refreshers = new Map<number, Refresh>();
 const announced = new Map<number, number>();
+/** When this instance last finished reading the feeds, even if they carried nothing new. */
+const checked = new Map<number, number>();
 
 type Db = Awaited<ReturnType<typeof actor>>["db"];
 
@@ -139,11 +141,17 @@ function refresh(db: Db, workspaceId: number, force = false): Promise<number> {
   const current = refreshers.get(workspaceId);
   if (!force && current && now - current.at < REFRESH_WINDOW_MS) return current.running;
 
-  const running = ingest(db, workspaceId).catch(error => {
-    // A dead feed must never break the page; the stored stories are still served.
-    console.warn("[news] refresh failed", error);
-    return 0;
-  });
+  const running = ingest(db, workspaceId)
+    .then(inserted => {
+      checked.set(workspaceId, Date.now());
+      return inserted;
+    })
+    .catch(error => {
+      // A dead feed must never break the page; the stored stories are still served.
+      console.warn("[news] refresh failed", error);
+      checked.set(workspaceId, Date.now());
+      return 0;
+    });
   refreshers.set(workspaceId, { at: now, running });
   return running;
 }
@@ -185,23 +193,16 @@ async function businessProfile(db: Db, workspace: { id: number; name: string; we
 }
 
 export const newsRouter = router({
-  /** The newest stories, refreshed on the way in. */
+  /**
+   * What is already stored, and nothing else. Reading the newsrooms is deliberately a
+   * separate request: the page paints from the table straight away and asks for a
+   * refresh alongside it, so one slow publisher can never hold up the screen.
+   */
   feed: protectedProcedure
     .input(z.object({ q: z.string().trim().max(120).optional(), source: z.string().trim().max(48).optional() }).optional())
     .query(async ({ ctx, input }) => {
       const { db, workspace } = await newsActor(ctx);
-      const refreshedAt = new Date().toISOString();
-
-      let inserted = 0;
-      try {
-        inserted = await refresh(db, workspace.id);
-        if (inserted > 0) await announce(db, workspace.id, inserted);
-      } catch (error) {
-        if (missingTable(error)) {
-          return { items: [], sources: NEWS_SOURCES.map(({ key, label, region }) => ({ key, label, region })), inserted: 0, refreshedAt, setupRequired: true, unread: 0 };
-        }
-        console.warn("[news] feed refresh skipped", error);
-      }
+      const sources = NEWS_SOURCES.map(({ key, label, region }) => ({ key, label, region }));
 
       const search = input?.q?.trim();
       const filters = [eq(aiNews.workspaceId, workspace.id)];
@@ -213,37 +214,54 @@ export const newsRouter = router({
       if (input?.source) filters.push(eq(aiNews.source, input.source));
 
       try {
-        const rows = await db
-          .select({
-            id: aiNews.id,
-            source: aiNews.source,
-            sourceLabel: aiNews.sourceLabel,
-            region: aiNews.region,
-            title: aiNews.title,
-            url: aiNews.url,
-            excerpt: aiNews.excerpt,
-            publishedAt: aiNews.publishedAt,
-            analysis: aiNews.analysis,
-            impact: aiNews.impact,
-            analysisModel: aiNews.analysisModel,
-          })
-          .from(aiNews)
-          .where(and(...filters))
-          .orderBy(desc(aiNews.publishedAt), desc(aiNews.id))
-          .limit(FEED_LIMIT);
+        const [rows, [newest]] = await Promise.all([
+          db
+            .select({
+              id: aiNews.id,
+              source: aiNews.source,
+              sourceLabel: aiNews.sourceLabel,
+              region: aiNews.region,
+              title: aiNews.title,
+              url: aiNews.url,
+              excerpt: aiNews.excerpt,
+              publishedAt: aiNews.publishedAt,
+              analysis: aiNews.analysis,
+              impact: aiNews.impact,
+              analysisModel: aiNews.analysisModel,
+            })
+            .from(aiNews)
+            .where(and(...filters))
+            .orderBy(desc(aiNews.publishedAt), desc(aiNews.id))
+            .limit(FEED_LIMIT),
+          db
+            .select({ at: sql<Date | null>`max(${aiNews.fetchedAt})` })
+            .from(aiNews)
+            .where(eq(aiNews.workspaceId, workspace.id)),
+        ]);
+
+        // The newest stored fetch, or whatever this instance checked last: both mean the
+        // list is current, so the browser does not keep re-reading the feeds.
+        const raw = newest?.at as unknown;
+        const storedAt =
+          raw instanceof Date ? raw.getTime() : typeof raw === "string" ? Date.parse(raw) : 0;
+        const lastChecked = Math.max(
+          Number.isFinite(storedAt) ? storedAt : 0,
+          checked.get(workspace.id) ?? 0
+        );
 
         return {
           items: rows,
-          sources: NEWS_SOURCES.map(({ key, label, region }) => ({ key, label, region })),
-          inserted,
-          refreshedAt,
+          sources,
+          refreshedAt: lastChecked > 0 ? new Date(lastChecked).toISOString() : null,
           setupRequired: false,
+          /** Never checked, or older than one refresh window: the browser should ask. */
+          stale: lastChecked === 0 || Date.now() - lastChecked > REFRESH_WINDOW_MS,
           /** How many of the visible stories still have no AI read on them. */
           unread: rows.filter(row => !row.analysis).length,
         };
       } catch (error) {
         if (missingTable(error)) {
-          return { items: [], sources: NEWS_SOURCES.map(({ key, label, region }) => ({ key, label, region })), inserted: 0, refreshedAt, setupRequired: true, unread: 0 };
+          return { items: [], sources, refreshedAt: null, setupRequired: true, stale: false, unread: 0 };
         }
         throw error;
       }

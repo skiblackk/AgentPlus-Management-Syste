@@ -212,16 +212,89 @@ const normalizeToolChoice = (
   return toolChoice;
 };
 
-const platformApiBase = () => {
-  if (!ENV.forgeApiUrl.trim()) throw new Error("MANUS_API_URL is not configured");
-  return ENV.forgeApiUrl.replace(/\/$/, "");
-};
-const resolveApiUrl = () => `${platformApiBase()}/v1/chat/completions`;
+/* ------------------------------------------------------------------ */
+/* Which model answers                                                 */
+/* ------------------------------------------------------------------ */
 
-const assertApiKey = () => {
-  if (!ENV.forgeApiKey) {
-    throw new Error("MANUS_API_KEY is not configured");
+/**
+ * Text generation can come from three places, and the deployment decides by which
+ * credential it finds: Groq, any OpenAI-compatible endpoint, or the Manus platform.
+ * Exactly one is chosen rather than tried in turn, so a wrong key fails loudly instead
+ * of quietly spending another account's credit.
+ */
+export type ModelProvider = {
+  id: "groq" | "openai" | "manus";
+  label: string;
+  chatUrl: string;
+  modelsUrl: string;
+  key: string;
+  /** OpenAI-style endpoints refuse a request without a model; Manus chooses its own. */
+  defaultModel?: string;
+};
+
+const DEFAULT_GROQ_BASE_URL = "https://api.groq.com/openai/v1";
+/** Groq retires models from account to account; GROQ_MODEL is the escape hatch. */
+const DEFAULT_GROQ_MODEL = "openai/gpt-oss-120b";
+const DEFAULT_OPENAI_BASE_URL = "https://api.openai.com/v1";
+const DEFAULT_OPENAI_MODEL = "gpt-4o-mini";
+
+const withoutTrailingSlash = (value: string) => value.trim().replace(/\/+$/, "");
+
+/** The base already carries its version path, e.g. https://api.groq.com/openai/v1. */
+const openAiCompatible = (baseUrl: string, fallback: string) => {
+  const base = withoutTrailingSlash(baseUrl) || fallback;
+  return { chatUrl: `${base}/chat/completions`, modelsUrl: `${base}/models` };
+};
+
+/** Reads the environment once and names the provider that should answer, if any. */
+export function resolveModelProvider(): ModelProvider | null {
+  const groqKey = ENV.groqApiKey.trim();
+  if (groqKey) {
+    return {
+      id: "groq",
+      label: "Groq",
+      key: groqKey,
+      ...openAiCompatible(ENV.groqBaseUrl, DEFAULT_GROQ_BASE_URL),
+      defaultModel: ENV.groqModel.trim() || DEFAULT_GROQ_MODEL,
+    };
   }
+
+  const openAiKey = ENV.openAiApiKey.trim();
+  if (openAiKey) {
+    return {
+      id: "openai",
+      label: "OpenAI-compatible endpoint",
+      key: openAiKey,
+      ...openAiCompatible(ENV.openAiBaseUrl, DEFAULT_OPENAI_BASE_URL),
+      defaultModel: ENV.openAiModel.trim() || DEFAULT_OPENAI_MODEL,
+    };
+  }
+
+  const manusKey = ENV.forgeApiKey.trim();
+  const manusUrl = withoutTrailingSlash(ENV.forgeApiUrl);
+  if (manusKey && manusUrl) {
+    return {
+      id: "manus",
+      label: "Manus",
+      key: manusKey,
+      chatUrl: `${manusUrl}/v1/chat/completions`,
+      modelsUrl: `${manusUrl}/v1/models`,
+    };
+  }
+
+  return null;
+}
+
+/** The message an owner sees when nothing is wired up yet, naming every way to fix it. */
+const MISSING_CREDENTIALS =
+  "AI text generation is not configured on this deployment. Set GROQ_API_KEY (simplest), " +
+  "or OPENAI_API_KEY with OPENAI_BASE_URL and OPENAI_MODEL for any OpenAI-compatible endpoint, " +
+  "or MANUS_API_URL with MANUS_API_KEY for the Manus platform.";
+
+const requireProvider = (): ModelProvider => {
+  const provider = resolveModelProvider();
+  if (!provider) throw new Error(MISSING_CREDENTIALS);
+  return provider;
 };
 
 const normalizeResponseFormat = ({
@@ -341,7 +414,7 @@ const fetchWithBackoff = async (
 };
 
 export async function invokeLLM(params: InvokeParams): Promise<InvokeResult> {
-  assertApiKey();
+  const provider = requireProvider();
 
   const {
     messages,
@@ -363,8 +436,9 @@ export async function invokeLLM(params: InvokeParams): Promise<InvokeResult> {
     messages: messages.map(normalizeMessage),
   };
 
-  if (model) {
-    payload.model = model;
+  const selectedModel = model ?? provider.defaultModel;
+  if (selectedModel) {
+    payload.model = selectedModel;
   }
 
   if (tools && tools.length > 0) {
@@ -402,11 +476,11 @@ export async function invokeLLM(params: InvokeParams): Promise<InvokeResult> {
     payload.response_format = normalizedResponseFormat;
   }
 
-  const response = await fetchWithBackoff(resolveApiUrl(), {
+  const response = await fetchWithBackoff(provider.chatUrl, {
     method: "POST",
     headers: {
       "content-type": "application/json",
-      authorization: `Bearer ${ENV.forgeApiKey}`,
+      authorization: `Bearer ${provider.key}`,
     },
     body: JSON.stringify(payload),
   });
@@ -434,12 +508,10 @@ export type ModelsResponse = {
 };
 
 export async function listLLMModels(): Promise<ModelsResponse> {
-  assertApiKey();
+  const provider = requireProvider();
 
-  const url = `${platformApiBase()}/v1/models`;
-
-  const response = await fetchWithBackoff(url, {
-    headers: { authorization: `Bearer ${ENV.forgeApiKey}` },
+  const response = await fetchWithBackoff(provider.modelsUrl, {
+    headers: { authorization: `Bearer ${provider.key}` },
   });
 
   if (!response.ok) {

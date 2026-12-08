@@ -14,4 +14,12 @@ export const ENV = {
   get isProduction() { return process.env.NODE_ENV === "production"; },
   get forgeApiUrl() { return process.env.MANUS_API_URL ?? ""; },
   get forgeApiKey() { return process.env.MANUS_API_KEY ?? ""; },
+  // Text generation. Whichever credential is present answers, checked in this order:
+  // Groq, then any OpenAI-compatible endpoint, then the Manus platform.
+  get groqApiKey() { return process.env.GROQ_API_KEY ?? ""; },
+  get groqBaseUrl() { return process.env.GROQ_BASE_URL ?? ""; },
+  get groqModel() { return process.env.GROQ_MODEL ?? ""; },
+  get openAiApiKey() { return process.env.OPENAI_API_KEY ?? ""; },
+  get openAiBaseUrl() { return process.env.OPENAI_BASE_URL ?? ""; },
+  get openAiModel() { return process.env.OPENAI_MODEL ?? ""; },
 };

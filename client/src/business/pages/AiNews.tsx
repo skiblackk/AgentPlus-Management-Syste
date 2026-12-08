@@ -22,6 +22,9 @@ export default function AiNews() {
   // request at a time so the page stays responsive and the model is not hammered.
   const [queue, setQueue] = useState<number[]>([]);
   const requested = useRef(new Set<number>());
+  // A background check stays quiet; only the button says what it found.
+  const manual = useRef(false);
+  const lastAuto = useRef(0);
 
   const feed = trpc.news.feed.useQuery(
     { q: query.trim() || undefined, source: source || undefined },
@@ -39,15 +42,33 @@ export default function AiNews() {
 
   const refresh = trpc.news.refresh.useMutation({
     onSuccess: async result => {
-      toast.success(
-        result.inserted === 0
-          ? "Checked every source — nothing newer yet"
-          : `${result.inserted} new ${result.inserted === 1 ? "story" : "stories"}`
-      );
+      if (manual.current) {
+        manual.current = false;
+        toast.success(
+          result.inserted === 0
+            ? "Checked every source — nothing newer yet"
+            : `${result.inserted} new ${result.inserted === 1 ? "story" : "stories"}`
+        );
+      }
       await utils.news.feed.invalidate();
     },
-    onError: error => toast.error(error.message),
+    onError: error => {
+      manual.current = false;
+      toast.error(error.message);
+    },
   });
+
+  // The stored stories paint immediately; reading the newsrooms is asked for
+  // separately, so the page never waits on eight publishers before showing anything.
+  useEffect(() => {
+    const data = feed.data;
+    if (!data || data.setupRequired) return;
+    if (!data.stale && data.items.length > 0) return;
+    if (refresh.isPending) return;
+    if (Date.now() - lastAuto.current < 30_000) return;
+    lastAuto.current = Date.now();
+    refresh.mutate();
+  }, [feed.data, refresh.isPending]);
 
   useEffect(() => {
     const items = feed.data?.items ?? [];
@@ -101,13 +122,16 @@ export default function AiNews() {
         actions={
           <>
             <span style={{ fontSize: 11.5, color: "var(--bx-faint)" }}>
-              Checked {relativeTime(feed.data?.refreshedAt)}
+              {feed.data?.refreshedAt ? `Checked ${relativeTime(feed.data.refreshedAt)}` : "Not checked yet"}
             </span>
             <Button
               size="sm"
               icon={<RefreshCw size={13} />}
               loading={refresh.isPending}
-              onClick={() => refresh.mutate()}
+              onClick={() => {
+                manual.current = true;
+                refresh.mutate();
+              }}
             >
               Check now
             </Button>
@@ -136,7 +160,9 @@ export default function AiNews() {
         </span>
       </div>
 
-      {items.length === 0 ? (
+      {items.length === 0 && refresh.isPending ? (
+        <Loading label="Reading the world's AI newsrooms" />
+      ) : items.length === 0 ? (
         <Empty
           icon={<SearchX size={18} />}
           title={query || source ? "Nothing matches that" : "No stories yet"}
@@ -156,7 +182,13 @@ export default function AiNews() {
                 Clear filters
               </Button>
             ) : (
-              <Button loading={refresh.isPending} onClick={() => refresh.mutate()}>
+              <Button
+                loading={refresh.isPending}
+                onClick={() => {
+                  manual.current = true;
+                  refresh.mutate();
+                }}
+              >
                 Check the sources now
               </Button>
             )

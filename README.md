@@ -30,7 +30,9 @@ Set these in `.env` locally and in the hosting provider's environment for a depl
 | `GOOGLE_REDIRECT_URI` | Exact callback URL: `https://<your-domain>/api/integrations/google/callback` (also add `http://localhost:3000/api/integrations/google/callback` for local development). |
 | `INTEGRATION_ENCRYPTION_KEY` | Long random server-only secret (at least 32 characters) used to encrypt Google refresh/access tokens at rest. |
 | `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` / `VAPID_SUBJECT` | Web-push keys for notifications that reach a phone or laptop while AgentPlus is closed. Push is skipped when they are unset. |
-| `MANUS_API_URL` / `MANUS_API_KEY` | Server-only credentials for the research summariser (LLM) and any Manus-hosted storage, maps, image or voice calls. The deterministic assistant does not need them. |
+| `GROQ_API_KEY` | Simplest way to switch on AI text: the AI news desk explanations and the research summariser. Optional `GROQ_MODEL` (default `openai/gpt-oss-120b`, which Groq retires per account, so set it if the default is unavailable) and `GROQ_BASE_URL`. |
+| `OPENAI_API_KEY` | Any OpenAI-compatible endpoint instead of Groq: set `OPENAI_BASE_URL` (default `https://api.openai.com/v1`, and it must include the version path) and `OPENAI_MODEL` (default `gpt-4o-mini`). |
+| `MANUS_API_URL` / `MANUS_API_KEY` | The Manus platform, used for text generation when neither key above is set, and for Manus-hosted storage, maps, image or voice calls. The deterministic assistant does not need any of these. |
 
 ## Accounts
 

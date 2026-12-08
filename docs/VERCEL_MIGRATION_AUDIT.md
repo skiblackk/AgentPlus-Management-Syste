@@ -45,7 +45,9 @@ The database itself is healthy: TiDB `gateway01.ap-northeast-1`, 43 tables, sche
 | `SESSION_SECRET` | a long random string (the previous `MANUS_JWT_SECRET` keeps old cookies valid) | no signed session cookie |
 | `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` | present in `.env.production.local` | web-push alerts silently skipped |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI`, `INTEGRATION_ENCRYPTION_KEY` | not on this machine | Google Calendar/Drive connector reports “not configured” |
-| `MANUS_API_URL`, `MANUS_API_KEY` | not on this machine | research “summarise” (LLM) and any Manus-hosted storage/maps/voice calls unavailable; the deterministic assistant still works |
+| `GROQ_API_KEY` | the owner's Groq key, set 2026-12-08 (Production + Preview) | AI news desk explanations and research “summarise” report “not configured”. Optional `GROQ_MODEL` (default `openai/gpt-oss-120b`) and `GROQ_BASE_URL`. |
+| `OPENAI_API_KEY` (+ `OPENAI_BASE_URL`, `OPENAI_MODEL`) | optional alternative to Groq: any OpenAI-compatible endpoint | the same two features stay dormant |
+| `MANUS_API_URL`, `MANUS_API_KEY` | not on this machine | used for text generation only when neither key above is set, and for Manus-hosted storage/maps/voice calls; the deterministic assistant still works |
 
 A helper sits in the working tree at `.local/restore-vercel-env.mjs` (git-ignored) and reads the values from the local env files, generates a session secret if none exists, and posts them to the correct project. It prints only variable names and status codes.
 
@@ -148,6 +150,6 @@ Not verified: signing in with a real account and the authenticated journeys behi
 
 1. ~~Add `DATABASE_URL` and `SESSION_SECRET` (plus the VAPID trio) to the Vercel project, then redeploy.~~ Done 2026-12-07.
 2. Re-run the sign-in and journey checks on production.
-3. Add the Google OAuth pair + redirect URI + encryption key to restore the Integrations screen; add `MANUS_API_URL`/`MANUS_API_KEY` only if research summarisation is needed.
+3. Add the Google OAuth pair + redirect URI + encryption key to restore the Integrations screen. ~~AI text generation~~ Done 2026-12-08: `GROQ_API_KEY` drives the news desk and research summariser; `MANUS_API_URL`/`MANUS_API_KEY` are still needed only for Manus-hosted storage, maps, image and voice calls.
 4. Repair migration ledger/journal drift (`0013`–`0018`) before the next schema change.
 5. Optional: route-level code splitting to cut the >500 kB initial bundle.
