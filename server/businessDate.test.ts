@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { BUSINESS_TIME_ZONE, businessToday } from "./businessDate";
+import { BUSINESS_TIME_ZONE, businessDayStart, businessToday } from "./businessDate";
 import { nextInvoiceStatus } from "./invoiceStatus";
 
 describe("business date", () => {
@@ -15,6 +15,19 @@ describe("business date", () => {
 
   it("is the East Africa time zone", () => {
     expect(BUSINESS_TIME_ZONE).toBe("Africa/Nairobi");
+  });
+
+  it("starts the day at Nairobi midnight, three hours before UTC", () => {
+    expect(businessDayStart(new Date("2026-12-02T17:00:00.000Z")).toISOString()).toBe(
+      "2026-12-01T21:00:00.000Z"
+    );
+    // The same moment a minute later is still the 2nd, until 21:00 UTC.
+    expect(businessDayStart(new Date("2026-12-02T20:59:00.000Z")).toISOString()).toBe(
+      "2026-12-01T21:00:00.000Z"
+    );
+    expect(businessDayStart(new Date("2026-12-02T21:00:00.000Z")).toISOString()).toBe(
+      "2026-12-02T21:00:00.000Z"
+    );
   });
 });
 

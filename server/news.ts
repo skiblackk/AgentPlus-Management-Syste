@@ -1,5 +1,5 @@
 import { TRPCError } from "@trpc/server";
-import { and, desc, eq, like, lt, or, sql } from "drizzle-orm";
+import { and, desc, eq, gte, like, lt, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import { aiNews, services } from "../drizzle/schema";
 import { protectedProcedure, router } from "./_core/trpc";
@@ -7,7 +7,7 @@ import type { TrpcContext } from "./_core/context";
 import { has } from "./access";
 import { actor, notify } from "./business";
 import { LlmHttpError, invokeLLM } from "./_core/llm";
-import { businessToday } from "./businessDate";
+import { businessDayStart } from "./businessDate";
 import { llmText } from "./researchDiff";
 import { NEWS_SOURCES, fetchSourceFeed, splitAnalysis } from "./newsFeed";
 
@@ -31,9 +31,10 @@ const FEED_LIMIT = 90;
 /** Push notifications for arriving news are coalesced to at most one per window. */
 const ANNOUNCE_GAP_MS = 15 * 60_000;
 /**
- * Stories the page may explain on its own, per workspace, per business day. A free-tier
- * model key is a small allowance, so automatic reading is rationed and anything past
- * this is one deliberate button press. Counted in memory: no query, no table.
+ * Stories that may be explained in a business day, per workspace. A free-tier model key
+ * is a small allowance, so automatic reading is rationed and anything past this is one
+ * deliberate button press. Counted from the stored stories rather than from this process,
+ * so it survives a cold start; a manual read is a read too and counts towards the day.
  */
 const AUTO_READS_PER_DAY = 20;
 
@@ -48,23 +49,22 @@ const refreshers = new Map<number, Refresh>();
 const announced = new Map<number, number>();
 /** When this instance last finished reading the feeds, even if they carried nothing new. */
 const checked = new Map<number, number>();
-/** Automatic reads already spent on this instance, reset when the Nairobi day turns over. */
-const autoSpent = new Map<number, { day: string; count: number }>();
-
-/** Takes one read from today's automatic allowance, or refuses when it is gone. */
-function spendAutoRead(workspaceId: number): boolean {
-  const day = businessToday();
-  const spent = autoSpent.get(workspaceId);
-  if (!spent || spent.day !== day) {
-    autoSpent.set(workspaceId, { day, count: 1 });
-    return true;
-  }
-  if (spent.count >= AUTO_READS_PER_DAY) return false;
-  spent.count += 1;
-  return true;
-}
 
 type Db = Awaited<ReturnType<typeof actor>>["db"];
+
+/**
+ * How much of today's allowance is already spent. Read from the stories themselves:
+ * `analysedAt` is written whenever a story is explained, so the count survives a cold
+ * start, and a second warm instance sees the same number instead of its own fresh 20.
+ * One small indexed count, and only when the page is about to read on its own.
+ */
+async function analysedToday(db: Db, workspaceId: number): Promise<number> {
+  const [row] = await db
+    .select({ total: sql<number>`count(*)` })
+    .from(aiNews)
+    .where(and(eq(aiNews.workspaceId, workspaceId), gte(aiNews.analysedAt, businessDayStart())));
+  return Number(row?.total ?? 0);
+}
 
 /** Matching punctuation- and case-insensitively is how one story is recognised twice. */
 function normaliseTitle(value: string): string {
@@ -326,11 +326,11 @@ export const newsRouter = router({
         return { analysis: item.analysis, impact: item.impact ?? "", model: item.analysisModel ?? null, cached: true };
       }
 
-      if (input.auto && !spendAutoRead(workspace.id)) {
+      if (input.auto && (await analysedToday(db, workspace.id)) >= AUTO_READS_PER_DAY) {
         throw new TRPCError({
           code: "TOO_MANY_REQUESTS",
           message:
-            "The AI desk has used its automatic reads for today, so the rest are left for you to ask for. Press Explain this on a story you need, or come back tomorrow.",
+            "The AI desk has used today's automatic reads, so the rest are left for you to ask for. Press Explain this on a story you need, or come back tomorrow.",
         });
       }
 
@@ -370,7 +370,7 @@ export const newsRouter = router({
           throw new TRPCError({
             code: "TOO_MANY_REQUESTS",
             message:
-              "Groq is rate-limiting the AI desk, so it cannot read another story just yet. The free tier allows only a few reads a minute — the story is still here to read yourself, and explanations pick up again shortly.",
+              "The AI model is rate-limiting the desk, so it cannot read another story just yet. It allows only a few reads a minute — the story is still here to read yourself, and explanations pick up again shortly.",
           });
         }
         const detail = error instanceof Error ? error.message : "The AI desk is unavailable.";
