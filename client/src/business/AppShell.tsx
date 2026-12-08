@@ -98,6 +98,7 @@ const NAV: { label: string; items: { href: string; label: string; icon: ReactNod
     items: [
       { href: "/team", label: "Team", icon: <UsersRound size={16} />, permission: "team" },
       { href: "/integrations", label: "Integrations", icon: <Cable size={16} />, permission: "team" },
+      { href: "/website", label: "Website activity", icon: <Activity size={16} />, permission: "team" },
       { href: "/admin", label: "Control room", icon: <ShieldCheck size={16} />, permission: "team" },
     ],
   },

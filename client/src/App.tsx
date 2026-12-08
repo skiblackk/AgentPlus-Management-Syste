@@ -28,6 +28,7 @@ import Messages from "./business/pages/Messages";
 import Services from "./business/pages/Services";
 import Team from "./business/pages/Team";
 import Integrations from "./business/pages/Integrations";
+import Website from "./business/pages/Website";
 import "./business.css";
 
 function Shell({ children }: { children: React.ReactNode }) {
@@ -59,6 +60,7 @@ function Router() {
       <Route path="/reports"><Shell><Reports /></Shell></Route>
       <Route path="/team"><Shell><Team /></Shell></Route>
       <Route path="/integrations"><Shell><Integrations /></Shell></Route>
+      <Route path="/website"><Shell><Website /></Shell></Route>
       <Route path="/assistant"><Shell><Assistant /></Shell></Route>
       <Route path="/admin"><Shell><Admin /></Shell></Route>
       <Route path="/404" component={NotFound} />

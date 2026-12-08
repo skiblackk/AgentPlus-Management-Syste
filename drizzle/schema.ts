@@ -382,6 +382,32 @@ export const auditLogs = mysqlTable("auditLogs", {
   createdAt: createdAt(),
 }, table => ({ entityIndex: index("audit_entity_idx").on(table.entityType, table.entityId, table.createdAt) }));
 
+/** Events mirrored from the public AgentPlus site into the management workspace. */
+export const websiteEvents = mysqlTable("websiteEvents", {
+  id: int("id").autoincrement().primaryKey(),
+  workspaceId: int("workspaceId").notNull(),
+  eventType: mysqlEnum("eventType", ["visitor", "order", "subscriber", "analytics", "whatsapp"]).notNull(),
+  externalId: varchar("externalId", { length: 180 }).notNull(),
+  visitorId: varchar("visitorId", { length: 180 }),
+  name: varchar("name", { length: 200 }),
+  email: varchar("email", { length: 320 }),
+  phone: varchar("phone", { length: 80 }),
+  service: varchar("service", { length: 200 }),
+  status: varchar("status", { length: 80 }),
+  source: varchar("source", { length: 180 }),
+  page: varchar("page", { length: 500 }),
+  summary: varchar("summary", { length: 500 }),
+  payload: json("payload").$type<Record<string, unknown> | null>(),
+  occurredAt: timestamp("occurredAt").notNull().defaultNow(),
+  createdAt: createdAt(),
+}, table => ({
+  externalUnique: uniqueIndex("website_events_workspace_external_uq").on(table.workspaceId, table.externalId),
+  workspaceDateIndex: index("website_events_workspace_date_idx").on(table.workspaceId, table.occurredAt),
+  typeIndex: index("website_events_workspace_type_idx").on(table.workspaceId, table.eventType, table.occurredAt),
+}));
+
+export type WebsiteEvent = typeof websiteEvents.$inferSelect;
+
 export const businessNotifications = mysqlTable("businessNotifications", {
   id: int("id").autoincrement().primaryKey(),
   workspaceId: int("workspaceId").notNull(),

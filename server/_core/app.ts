@@ -10,6 +10,7 @@ import { registerResearchRoutes } from "../research";
 import { registerMessageRoutes } from "../messages";
 import { registerBkmAlertRoutes } from "../bkmAlerts";
 import { getSharedWorkspace } from "../workspace";
+import { registerWebsiteRoutes } from "../website";
 
 /**
  * Every HTTP route the application serves, without a port listener and without
@@ -65,6 +66,7 @@ export function createApp() {
   registerMessageRoutes(app);
   registerDevAuthRoutes(app);
   registerPasswordAuthRoutes(app);
+  registerWebsiteRoutes(app);
   // tRPC API
   app.use(
     "/api/trpc",

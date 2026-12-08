@@ -22,4 +22,5 @@ export const ENV = {
   get openAiApiKey() { return process.env.OPENAI_API_KEY ?? ""; },
   get openAiBaseUrl() { return process.env.OPENAI_BASE_URL ?? ""; },
   get openAiModel() { return process.env.OPENAI_MODEL ?? ""; },
+  get websiteIngestToken() { return process.env.WEBSITE_INGEST_TOKEN ?? ""; },
 };

@@ -1,0 +1,22 @@
+CREATE TABLE IF NOT EXISTS `websiteEvents` (
+  `id` int AUTO_INCREMENT NOT NULL,
+  `workspaceId` int NOT NULL,
+  `eventType` enum('visitor','order','subscriber','analytics','whatsapp') NOT NULL,
+  `externalId` varchar(180) NOT NULL,
+  `visitorId` varchar(180),
+  `name` varchar(200),
+  `email` varchar(320),
+  `phone` varchar(80),
+  `service` varchar(200),
+  `status` varchar(80),
+  `source` varchar(180),
+  `page` varchar(500),
+  `summary` varchar(500),
+  `payload` json,
+  `occurredAt` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `createdAt` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  CONSTRAINT `website_events_pk` PRIMARY KEY(`id`),
+  CONSTRAINT `website_events_workspace_external_uq` UNIQUE(`workspaceId`,`externalId`),
+  KEY `website_events_workspace_date_idx` (`workspaceId`,`occurredAt`),
+  KEY `website_events_workspace_type_idx` (`workspaceId`,`eventType`,`occurredAt`)
+);
