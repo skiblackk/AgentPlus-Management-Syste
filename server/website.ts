@@ -27,6 +27,7 @@ export const websiteRouter = router({
     .input(z.object({ limit: z.number().int().min(1).max(200).default(100), type: eventInput.shape.eventType.optional() }).optional())
     .query(async ({ ctx, input }) => {
       const { db, workspace } = await ensureWorkspace(ctx.user!.id);
+      await ensureWebsiteEventsTable(db);
       const conditions = [eq(websiteEvents.workspaceId, workspace.id)];
       if (input?.type) conditions.push(eq(websiteEvents.eventType, input.type));
       return db.select().from(websiteEvents).where(and(...conditions)).orderBy(desc(websiteEvents.occurredAt)).limit(input?.limit ?? 100);
@@ -43,18 +44,7 @@ export async function ingestWebsiteEvent(input: z.infer<typeof eventInput>, toke
   if (!shared) throw new Error("Database is not available");
   const db = await (await import("./db")).getDb();
   if (!db) throw new Error("Database is not available");
-  await db.execute(sql.raw(`CREATE TABLE IF NOT EXISTS websiteEvents (
-    id int AUTO_INCREMENT NOT NULL PRIMARY KEY,
-    workspaceId int NOT NULL,
-    eventType enum('visitor','order','subscriber','analytics','whatsapp') NOT NULL,
-    externalId varchar(180) NOT NULL,
-    visitorId varchar(180), name varchar(200), email varchar(320), phone varchar(80),
-    service varchar(200), status varchar(80), source varchar(180), page varchar(500), summary varchar(500),
-    payload json, occurredAt timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP, createdAt timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    UNIQUE KEY website_events_workspace_external_uq (workspaceId, externalId),
-    KEY website_events_workspace_date_idx (workspaceId, occurredAt),
-    KEY website_events_workspace_type_idx (workspaceId, eventType, occurredAt)
-  )`));
+  await ensureWebsiteEventsTable(db);
   await db.insert(websiteEvents).values({
     workspaceId: shared.id,
     eventType: input.eventType,
@@ -71,6 +61,22 @@ export async function ingestWebsiteEvent(input: z.infer<typeof eventInput>, toke
     payload: input.payload ?? null,
     occurredAt: input.occurredAt ? new Date(input.occurredAt) : new Date(),
   }).onDuplicateKeyUpdate({ set: { payload: input.payload ?? null, status: input.status ?? null, summary: input.summary ?? null } });
+}
+
+async function ensureWebsiteEventsTable(db: Awaited<ReturnType<typeof import("./db").getDb>>) {
+  if (!db) throw new Error("Database is not available");
+  await db.execute(sql.raw(`CREATE TABLE IF NOT EXISTS websiteEvents (
+    id int AUTO_INCREMENT NOT NULL PRIMARY KEY,
+    workspaceId int NOT NULL,
+    eventType enum('visitor','order','subscriber','analytics','whatsapp') NOT NULL,
+    externalId varchar(180) NOT NULL,
+    visitorId varchar(180), name varchar(200), email varchar(320), phone varchar(80),
+    service varchar(200), status varchar(80), source varchar(180), page varchar(500), summary varchar(500),
+    payload json, occurredAt timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP, createdAt timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE KEY website_events_workspace_external_uq (workspaceId, externalId),
+    KEY website_events_workspace_date_idx (workspaceId, occurredAt),
+    KEY website_events_workspace_type_idx (workspaceId, eventType, occurredAt)
+  )`));
 }
 
 export { eventInput };
