@@ -126,4 +126,46 @@ describe("which model answers", () => {
       messages: [{ role: "user", content: "hello" }],
     });
   });
+
+  it("hands a long rate limit straight back instead of holding the request open", async () => {
+    only({ GROQ_API_KEY: "gsk-test" });
+    const request = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ error: { message: "Rate limit reached" } }), {
+        status: 429,
+        headers: { "content-type": "application/json", "retry-after": "30" },
+      })
+    );
+    vi.stubGlobal("fetch", request);
+
+    await expect(invokeLLM({ messages: [{ role: "user", content: "hello" }] })).rejects.toMatchObject({
+      name: "LlmHttpError",
+      status: 429,
+    });
+    expect(request).toHaveBeenCalledTimes(1);
+  });
+
+  it("still waits out a rate limit that only asks for a moment", async () => {
+    only({ GROQ_API_KEY: "gsk-test" });
+    const request = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response("{}", { status: 429, headers: { "retry-after": "0" } })
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            id: "chatcmpl-test",
+            created: 1,
+            model: "openai/gpt-oss-120b",
+            choices: [{ index: 0, message: { role: "assistant", content: "ok" }, finish_reason: "stop" }],
+          }),
+          { status: 200, headers: { "content-type": "application/json" } }
+        )
+      );
+    vi.stubGlobal("fetch", request);
+
+    const result = await invokeLLM({ messages: [{ role: "user", content: "hello" }] });
+    expect(result.choices[0]?.message.content).toBe("ok");
+    expect(request).toHaveBeenCalledTimes(2);
+  });
 });

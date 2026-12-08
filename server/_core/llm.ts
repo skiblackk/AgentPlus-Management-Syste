@@ -345,6 +345,20 @@ const normalizeResponseFormat = ({
 const RETRY_MAX_RETRIES = 4;
 const RETRY_BASE_DELAY_MS = 500;
 const RETRY_MAX_DELAY_MS = 30_000;
+/** A rate limit that asks for a longer wait than this is handed back to the caller. */
+const RATE_LIMIT_HOLD_MS = 2_000;
+
+/** An upstream HTTP failure, with the status kept so callers can explain it properly. */
+export class LlmHttpError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+    readonly retryAfterMs?: number
+  ) {
+    super(message);
+    this.name = "LlmHttpError";
+  }
+}
 
 type FetchInit = NonNullable<Parameters<typeof fetch>[1]>;
 
@@ -389,6 +403,14 @@ const fetchWithBackoff = async (
       const retryAfterMs = parseRetryAfter(
         response.headers.get("retry-after")
       );
+      // Sitting out a long rate limit gains nothing and holds the request open: the
+      // caller turns it into a clear message, and the next read comes later.
+      if (
+        response.status === 429 &&
+        (retryAfterMs === undefined || retryAfterMs > RATE_LIMIT_HOLD_MS)
+      ) {
+        return response;
+      }
       try {
         await response.body?.cancel();
       } catch {
@@ -487,8 +509,10 @@ export async function invokeLLM(params: InvokeParams): Promise<InvokeResult> {
 
   if (!response.ok) {
     const errorText = await response.text();
-    throw new Error(
-      `LLM invoke failed: ${response.status} ${response.statusText} – ${errorText}`
+    throw new LlmHttpError(
+      `LLM invoke failed: ${response.status} ${response.statusText} – ${errorText}`,
+      response.status,
+      parseRetryAfter(response.headers.get("retry-after"))
     );
   }
 

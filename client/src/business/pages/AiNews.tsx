@@ -13,6 +13,10 @@ import { Badge, Button, Empty, Input, Loading, PageHeader, Select } from "../ui"
  * the page is visible — that poll is what makes a story appear within about a minute
  * of the feed carrying it, instead of hours later.
  */
+/** Stories one visit may explain without being asked. Kept small on purpose: a
+ * free-tier model key is a small allowance, and an open tab must not drain it. */
+const AUTO_READS_PER_VISIT = 3;
+
 export default function AiNews() {
   const utils = trpc.useUtils();
   const [query, setQuery] = useState("");
@@ -22,6 +26,11 @@ export default function AiNews() {
   // request at a time so the page stays responsive and the model is not hammered.
   const [queue, setQueue] = useState<number[]>([]);
   const requested = useRef(new Set<number>());
+  const autoReads = useRef(0);
+  /** Whether the read in flight was asked for by the page rather than by a person. */
+  const autoInFlight = useRef(false);
+  /** Why automatic reading stopped early, said once in plain words instead of as an error. */
+  const [limitNote, setLimitNote] = useState<string | null>(null);
   // A background check stays quiet; only the button says what it found.
   const manual = useRef(false);
   const lastAuto = useRef(0);
@@ -35,9 +44,25 @@ export default function AiNews() {
   );
 
   const analyse = trpc.news.analyse.useMutation({
-    onSuccess: () => void utils.news.feed.invalidate(),
-    onError: error => toast.error(error.message),
-    onSettled: () => setQueue(current => current.slice(1)),
+    onSuccess: () => {
+      setLimitNote(null);
+      void utils.news.feed.invalidate();
+    },
+    onError: error => {
+      // A rate limit or a spent daily ration is not something the reader did wrong, so
+      // it is said plainly and the page stops asking instead of retrying or shouting.
+      if (error.data?.code === "TOO_MANY_REQUESTS") {
+        setLimitNote(error.message);
+        setQueue([]);
+        if (!autoInFlight.current) toast(error.message);
+      } else if (!autoInFlight.current) {
+        toast.error(error.message);
+      }
+    },
+    onSettled: () => {
+      autoInFlight.current = false;
+      setQueue(current => current.slice(1));
+    },
   });
 
   const refresh = trpc.news.refresh.useMutation({
@@ -73,18 +98,22 @@ export default function AiNews() {
   useEffect(() => {
     const items = feed.data?.items ?? [];
     if (!items.length) return;
+    const room = AUTO_READS_PER_VISIT - autoReads.current;
+    if (room <= 0) return;
     const next = items
       .filter(item => !item.analysis && !requested.current.has(item.id))
-      .slice(0, 3)
+      .slice(0, room)
       .map(item => item.id);
     if (!next.length) return;
     next.forEach(id => requested.current.add(id));
+    autoReads.current += next.length;
     setQueue(current => [...current, ...next]);
   }, [feed.data]);
 
   useEffect(() => {
     if (!queue.length || analyse.isPending) return;
-    analyse.mutate({ id: queue[0] });
+    autoInFlight.current = true;
+    analyse.mutate({ id: queue[0], auto: true });
   }, [queue, analyse.isPending]);
 
   if (feed.isLoading && !feed.data) return <Loading label="Opening the AI news desk" />;
@@ -112,6 +141,7 @@ export default function AiNews() {
   const sources = feed.data?.sources ?? [];
   const waiting = feed.data?.unread ?? 0;
   const busyWith = analyse.isPending ? queue[0] : undefined;
+  const remaining = Math.max(0, AUTO_READS_PER_VISIT - autoReads.current);
 
   return (
     <div>
@@ -157,8 +187,24 @@ export default function AiNews() {
         <span style={{ marginLeft: "auto", alignSelf: "center", fontSize: 11.5, color: "var(--bx-faint)" }}>
           {items.length} {items.length === 1 ? "story" : "stories"}
           {waiting > 0 ? ` · ${waiting} still being read` : ""}
+          {` · ${remaining} of ${AUTO_READS_PER_VISIT} auto-reads left`}
         </span>
       </div>
+
+      {limitNote && (
+        <div className="bx-card" style={{ marginBottom: 12 }}>
+          <div
+            className="bx-card-body"
+            style={{ display: "flex", alignItems: "flex-start", gap: 10, fontSize: 12.5, lineHeight: 1.55 }}
+          >
+            <Sparkles size={14} style={{ marginTop: 2, flexShrink: 0 }} />
+            <span style={{ color: "var(--bx-muted)" }}>{limitNote}</span>
+            <Button size="sm" variant="ghost" style={{ marginLeft: "auto" }} onClick={() => setLimitNote(null)}>
+              Dismiss
+            </Button>
+          </div>
+        </div>
+      )}
 
       {items.length === 0 && refresh.isPending ? (
         <Loading label="Reading the world's AI newsrooms" />

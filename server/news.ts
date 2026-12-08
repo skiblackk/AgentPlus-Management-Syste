@@ -6,7 +6,8 @@ import { protectedProcedure, router } from "./_core/trpc";
 import type { TrpcContext } from "./_core/context";
 import { has } from "./access";
 import { actor, notify } from "./business";
-import { invokeLLM } from "./_core/llm";
+import { LlmHttpError, invokeLLM } from "./_core/llm";
+import { businessToday } from "./businessDate";
 import { llmText } from "./researchDiff";
 import { NEWS_SOURCES, fetchSourceFeed, splitAnalysis } from "./newsFeed";
 
@@ -29,6 +30,12 @@ const PER_SOURCE = 24;
 const FEED_LIMIT = 90;
 /** Push notifications for arriving news are coalesced to at most one per window. */
 const ANNOUNCE_GAP_MS = 15 * 60_000;
+/**
+ * Stories the page may explain on its own, per workspace, per business day. A free-tier
+ * model key is a small allowance, so automatic reading is rationed and anything past
+ * this is one deliberate button press. Counted in memory: no query, no table.
+ */
+const AUTO_READS_PER_DAY = 20;
 
 export const MAX_TITLE_LENGTH = 480;
 
@@ -41,6 +48,21 @@ const refreshers = new Map<number, Refresh>();
 const announced = new Map<number, number>();
 /** When this instance last finished reading the feeds, even if they carried nothing new. */
 const checked = new Map<number, number>();
+/** Automatic reads already spent on this instance, reset when the Nairobi day turns over. */
+const autoSpent = new Map<number, { day: string; count: number }>();
+
+/** Takes one read from today's automatic allowance, or refuses when it is gone. */
+function spendAutoRead(workspaceId: number): boolean {
+  const day = businessToday();
+  const spent = autoSpent.get(workspaceId);
+  if (!spent || spent.day !== day) {
+    autoSpent.set(workspaceId, { day, count: 1 });
+    return true;
+  }
+  if (spent.count >= AUTO_READS_PER_DAY) return false;
+  spent.count += 1;
+  return true;
+}
 
 type Db = Awaited<ReturnType<typeof actor>>["db"];
 
@@ -214,7 +236,8 @@ export const newsRouter = router({
       if (input?.source) filters.push(eq(aiNews.source, input.source));
 
       try {
-        const [rows, [newest]] = await Promise.all([
+        const instanceChecked = checked.get(workspace.id) ?? 0;
+        const [rows, newest] = await Promise.all([
           db
             .select({
               id: aiNews.id,
@@ -233,10 +256,15 @@ export const newsRouter = router({
             .where(and(...filters))
             .orderBy(desc(aiNews.publishedAt), desc(aiNews.id))
             .limit(FEED_LIMIT),
-          db
-            .select({ at: sql<Date | null>`max(${aiNews.fetchedAt})` })
-            .from(aiNews)
-            .where(eq(aiNews.workspaceId, workspace.id)),
+          // The stored check time only matters on a cold instance; once this one has
+          // refreshed, its own record answers the question without another query.
+          instanceChecked > 0
+            ? Promise.resolve(null)
+            : db
+                .select({ at: sql<Date | null>`max(${aiNews.fetchedAt})` })
+                .from(aiNews)
+                .where(eq(aiNews.workspaceId, workspace.id))
+                .then(found => found[0] ?? null),
         ]);
 
         // The newest stored fetch, or whatever this instance checked last: both mean the
@@ -277,7 +305,14 @@ export const newsRouter = router({
 
   /** Explains one story and says what it could mean for this business. Stored once, read often. */
   analyse: protectedProcedure
-    .input(z.object({ id: z.number().int().positive(), force: z.boolean().optional() }))
+    .input(
+      z.object({
+        id: z.number().int().positive(),
+        force: z.boolean().optional(),
+        /** True when the page is reading on its own, which is what the daily ration covers. */
+        auto: z.boolean().optional(),
+      })
+    )
     .mutation(async ({ ctx, input }) => {
       const { db, workspace, userId } = await newsActor(ctx);
       const [item] = await db
@@ -289,6 +324,14 @@ export const newsRouter = router({
 
       if (item.analysis && !input.force) {
         return { analysis: item.analysis, impact: item.impact ?? "", model: item.analysisModel ?? null, cached: true };
+      }
+
+      if (input.auto && !spendAutoRead(workspace.id)) {
+        throw new TRPCError({
+          code: "TOO_MANY_REQUESTS",
+          message:
+            "The AI desk has used its automatic reads for today, so the rest are left for you to ask for. Press Explain this on a story you need, or come back tomorrow.",
+        });
       }
 
       const profile = await businessProfile(db, workspace);
@@ -323,6 +366,13 @@ export const newsRouter = router({
           maxTokens: 700,
         });
       } catch (error) {
+        if (error instanceof LlmHttpError && error.status === 429) {
+          throw new TRPCError({
+            code: "TOO_MANY_REQUESTS",
+            message:
+              "Groq is rate-limiting the AI desk, so it cannot read another story just yet. The free tier allows only a few reads a minute — the story is still here to read yourself, and explanations pick up again shortly.",
+          });
+        }
         const detail = error instanceof Error ? error.message : "The AI desk is unavailable.";
         throw new TRPCError({
           code: "PRECONDITION_FAILED",
