@@ -656,3 +656,34 @@ export const projectMonitorChecks = mysqlTable("projectMonitorChecks", {
 
 export type ProjectMonitor = typeof projectMonitors.$inferSelect;
 export type ProjectMonitorCheck = typeof projectMonitorChecks.$inferSelect;
+
+/* ------------------------------------------------------------------ */
+/* AI news desk                                                        */
+/* ------------------------------------------------------------------ */
+
+/** One story from a public AI news feed, kept per workspace with the AI's read on it. */
+export const aiNews = mysqlTable("aiNews", {
+  id: int("id").autoincrement().primaryKey(),
+  workspaceId: int("workspaceId").notNull(),
+  /** Hash of the story's own feed id, so a replayed feed cannot duplicate it. */
+  guid: varchar("guid", { length: 64 }).notNull(),
+  source: varchar("source", { length: 48 }).notNull(),
+  sourceLabel: varchar("sourceLabel", { length: 120 }).notNull(),
+  region: varchar("region", { length: 48 }).notNull().default(""),
+  title: varchar("title", { length: 500 }).notNull(),
+  url: varchar("url", { length: 1000 }).notNull(),
+  excerpt: text("excerpt"),
+  publishedAt: timestamp("publishedAt").notNull(),
+  fetchedAt: createdAt(),
+  /** Plain-English explanation of the story. */
+  analysis: text("analysis"),
+  /** What it could mean for this specific business. */
+  impact: text("impact"),
+  analysisModel: varchar("analysisModel", { length: 120 }),
+  analysedAt: timestamp("analysedAt"),
+}, table => ({
+  guidUnique: uniqueIndex("ai_news_workspace_guid_uq").on(table.workspaceId, table.guid),
+  feedIndex: index("ai_news_workspace_published_idx").on(table.workspaceId, table.publishedAt),
+}));
+
+export type AiNewsItem = typeof aiNews.$inferSelect;

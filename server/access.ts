@@ -13,6 +13,7 @@ export type ModuleKey =
   | "dashboard"
   | "people"
   | "research"
+  | "news"
   | "messages"
   | "assistant"
   | "finance"
@@ -38,6 +39,7 @@ export const MODULES: readonly {
   { key: "dashboard", label: "Overview", description: "Workspace dashboard and activity feed.", roles: EVERYONE },
   { key: "people", label: "People", description: "Own attendance and leave. Managers see the team.", roles: EVERYONE },
   { key: "research", label: "Research library", description: "Team research notes, images, video and links.", roles: EVERYONE },
+  { key: "news", label: "AI news", description: "World AI news, explained, with what it means for the business.", roles: EVERYONE },
   { key: "messages", label: "Team messages", description: "Private messages between members and owner/admin broadcasts.", roles: EVERYONE },
   { key: "assistant", label: "AI assistant", description: "The in-app assistant and its history.", roles: EVERYONE },
   { key: "finance", label: "Finance, invoices & reports", description: "Revenue, expenses, invoices, quotes and reports.", roles: ["owner", "admin", "finance"] },

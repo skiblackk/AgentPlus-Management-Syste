@@ -6,6 +6,7 @@ import { assistantRouter } from "./assistant";
 import { businessRouter } from "./business";
 import { peopleRouter } from "./people";
 import { researchRouter } from "./research";
+import { newsRouter } from "./news";
 import { messagesRouter } from "./messages";
 import { monitorRouter } from "./monitor";
 import { departmentsRouter } from "./departments";
@@ -28,6 +29,7 @@ export const appRouter = router({
   }),
   people: peopleRouter,
   research: researchRouter,
+  news: newsRouter,
   messages: messagesRouter,
   monitor: monitorRouter,
   departments: departmentsRouter,

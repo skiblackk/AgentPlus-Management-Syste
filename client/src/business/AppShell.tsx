@@ -19,6 +19,7 @@ import {
   MessagesSquare,
   ImagePlus,
   Moon,
+  Newspaper,
   Package,
   Plus,
   Receipt,
@@ -47,7 +48,7 @@ import {
 import { initials, relativeTime } from "./format";
 import { Badge, Button, Input, Modal, StatusBadge, cls } from "./ui";
 
-type NavPermission = "dashboard" | "people" | "research" | "messages" | "assistant" | "finance" | "crm" | "projects" | "monitor" | "catalog" | "team" | "employees" | "departments" | "tasks";
+type NavPermission = "dashboard" | "people" | "research" | "news" | "messages" | "assistant" | "finance" | "crm" | "projects" | "monitor" | "catalog" | "team" | "employees" | "departments" | "tasks";
 
 type InstallPromptEvent = Event & {
   prompt: () => Promise<void>;
@@ -60,6 +61,7 @@ const NAV: { label: string; items: { href: string; label: string; icon: ReactNod
     items: [
       { href: "/dashboard", label: "Overview", icon: <LayoutDashboard size={16} />, permission: "dashboard" },
       { href: "/research", label: "Research", icon: <BookOpen size={16} />, permission: "research" },
+      { href: "/news", label: "AI news", icon: <Newspaper size={16} />, permission: "news" },
       { href: "/messages", label: "Messages", icon: <MessagesSquare size={16} />, permission: "messages" },
       { href: "/assistant", label: "Assistant", icon: <Headset size={16} />, permission: "assistant" },
     ],

@@ -23,6 +23,7 @@ import Projects from "./business/pages/Projects";
 import Monitor from "./business/pages/Monitor";
 import Reports from "./business/pages/Reports";
 import Research from "./business/pages/Research";
+import AiNews from "./business/pages/AiNews";
 import Messages from "./business/pages/Messages";
 import Services from "./business/pages/Services";
 import Team from "./business/pages/Team";
@@ -40,6 +41,7 @@ function Router() {
       <Route path="/dashboard"><Shell><Dashboard /></Shell></Route>
       <Route path="/people"><Shell><People /></Shell></Route>
       <Route path="/research"><Shell><Research /></Shell></Route>
+      <Route path="/news"><Shell><AiNews /></Shell></Route>
       <Route path="/messages"><Shell><Messages /></Shell></Route>
       <Route path="/clients"><Shell><Clients /></Shell></Route>
       <Route path="/clients/:id"><Shell><ClientDetail /></Shell></Route>
