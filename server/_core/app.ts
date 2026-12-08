@@ -28,7 +28,12 @@ export function createApp() {
     express.json({
       limit: "50mb",
       verify: (req, _res, buf) => {
-        (req as express.Request & { rawBody?: string }).rawBody = buf.toString("utf8");
+        // Only the BKM receiver signs the bytes it was sent. Copying every body to a
+        // string cost CPU and held a second copy of large uploads in memory for
+        // requests that never read it.
+        if ((req.url ?? "").startsWith("/api/bkm/alerts")) {
+          (req as express.Request & { rawBody?: string }).rawBody = buf.toString("utf8");
+        }
       },
     })
   );

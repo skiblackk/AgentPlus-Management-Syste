@@ -27,9 +27,13 @@ This is a migration audit, not a rebuild. The application code, stack (React + V
 
 ## 2. Findings
 
-### C1 — Critical: production cannot sign anyone in (missing `DATABASE_URL`)
+### C1 — Resolved 2026-12-07: production sign-in restored (was missing `DATABASE_URL`)
 
-`POST /api/auth/login` returns `503 {"error":"Sign-in is not configured on this deployment"}`, and `/api/platform/config.js` reports `passwordAuth:false`. `passwordAuthEnabled()` is `Boolean(process.env.DATABASE_URL)`, so this is direct proof the variable is absent. `SESSION_SECRET` is missing too (`ENV.cookieSecret` would be empty, so no session cookie can be signed). Every authenticated screen is therefore unreachable, including the dashboard, finance, invoices, CRM, HR, research and the admin control room.
+The project originally had **0 environment variables**, so `POST /api/auth/login` returned `503 {"error":"Sign-in is not configured on this deployment"}` and `/api/platform/config.js` reported `passwordAuth:false` (`passwordAuthEnabled()` is `Boolean(process.env.DATABASE_URL)`). `SESSION_SECRET` was missing too, so no session cookie could be signed. Every authenticated screen was unreachable, including the dashboard, finance, invoices, CRM, HR, research and the admin control room.
+
+Five variables (`DATABASE_URL`, `SESSION_SECRET`, `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT`) are now set for Production and Preview, and deployment `dpl_74meLxCB8xCX8h9WSq9o3jgHZBnc` was promoted. Verified on `https://agentplussystem.vercel.app` afterwards: `passwordAuth:true`, `POST /api/auth/login` with an unknown account answers `401 {"error":"Email or password is incorrect"}` (a real credential check against TiDB, not `503`), `GET /api/health` `200` in 0.7 s, `GET /` `200` with the hashed asset still `immutable`.
+
+One trap found while restoring: the password inside `.env.production.local` had been rotated in TiDB Cloud and answered `ER_ACCESS_DENIED_ERROR`; the current credential was validated against the live database (TiDB 8.0.11-serverless, database `agentsplus`, 3 users) before upload. `SESSION_SECRET` is freshly generated for production — the local `MANUS_JWT_SECRET` is deliberately **not** reused, since it is a development value.
 
 The database itself is healthy: TiDB `gateway01.ap-northeast-1`, 43 tables, schema complete through `0018`, with 3 users, 3 clients, 1 project, 2 documents (USD) and 3 transactions. Nothing was lost; the connection string just never reached the new project.
 
@@ -104,6 +108,26 @@ Fluid Active CPU is visible in **Vercel → the project → Usage → Fluid Acti
 
 Target: staying under 3 hours of Fluid CPU. With auth restored, the only recurring caller left is a visible tab polling once a minute.
 
+**Re-checked 2026-12-07, after sign-in was restored: the number is still not reachable from a terminal or an API token.** The connected Vercel integration can read and write this project's environment variables, but every usage route refuses on this Hobby team: `POST /v2/observability/query` answers `402 Observability Plus is required… available on Pro and Enterprise plans`, request-log search answers `403`, FOCUS billing charges answer `404 Plan not found` (Hobby has no FOCUS billing), and `GET /v2/teams` answers `403`. The metric names and scope are otherwise correct — `vercel.function_invocation.count`, `.function_cpu_time_ms` and `.function_duration_ms` are all accepted — so the block is the plan, not the query. Reading Fluid Active CPU therefore needs the signed-in dashboard session (Vercel → the project → Usage → Fluid Active CPU); nothing on this machine can substitute for it. This entry records the attempt so it is not repeated blindly.
+
+### Measured 2026-12-07
+
+Local measurements against the built function (`dist/vercel-api.mjs`, Node 26 on this machine), not figures from Vercel's meter — see the note above for why the meter is unreadable here.
+
+| What | CPU | How it was measured |
+| --- | --- | --- |
+| Module initialisation (cold start) | 329–422 ms, best of five: **343 ms** | `process.cpuUsage()` around `import("dist/vercel-api.mjs")`, five fresh processes per variant |
+| `GET /api/health` | **0.52 ms** per request | 300 keep-alive requests through the exported Vercel handler |
+| `GET /api/platform/config.js` | **0.42 ms** per request | 300 requests |
+| tRPC query, signed out | **1.14 ms** per request | `GET /api/trpc/business.session` ×300 |
+| tRPC mutation, small JSON body | **1.64 ms** per request | `POST /api/trpc/business.notifications.markRead` ×200 |
+
+What that means for the 3-hour allowance: at roughly 2 ms of CPU per invocation, 3 hours (10,800,000 ms) is on the order of five million invocations. The polling profile above — 24 invocations an hour with the tab hidden, ~120 with it visible — is a rounding error against that. The bigger per-event cost is a cold start at ~0.34 s, which is why the API ships as one bundled file rather than resolving `node_modules` at runtime; an earlier A/B with externals was measurably *slower* (656–719 ms) because requiring those packages at runtime costs more than parsing the bundle.
+
+Bundle composition (esbuild metafile on the 5.5 MB output): pdf-lib ~0.99 MB, iconv-lite encoding tables ~0.7 MB (two copies, both wrapped so their bodies only run if that encoding is used), `mime-db` 0.21 MB, mysql2 error strings 0.20 MB, aws-ssl-profiles 0.17 MB. pdf-lib is the only deferrable one, and deferring it would mean restructuring `server/documentsPdf.ts`, whose colours are `rgb(...)` constants evaluated at module scope. That trade (a cold-start saving against a real risk of breaking every PDF's colours) was deliberately not made.
+
+One per-request waste was found and fixed: `express.json` copied **every** request body into a UTF-8 string so the BKM receiver could sign the raw bytes — a copy no other route read, and a second retained copy of any large upload. The raw capture now happens only for `/api/bkm/alerts`. No server-side timers exist: the three `setTimeout` calls in the codebase are per-request (a race guard, a probe timeout, a retry backoff).
+
 ## 4. Verification performed
 
 | Check | Command | Result |
@@ -115,14 +139,14 @@ Target: staying under 3 hours of Fluid CPU. With auth restored, the only recurri
 | Live API, local | `.local/e2e-autopick.mjs` | 8/8 passed |
 | Live API, local | `.local/e2e-currency-summary.mjs` | 16/16 passed |
 | Production health | `GET /api/health` | `200 {"status":"ok"}` |
-| Production sign-in | `POST /api/auth/login` (non-existent account) | `503` — missing `DATABASE_URL` (finding C1) |
+| Production sign-in | `POST /api/auth/login` (non-existent account) | `401` — credentials checked against TiDB (C1 resolved) |
 | Production shell | `GET /` | `200`, 1,548-byte SPA shell |
 
-Not verified: production sign-in, dashboard, invoices, PDF generation and every other authenticated journey, because the deployment has no database or session secret. No browser click-through was performed; the UI changes are compile- and build-verified only.
+Not verified: signing in with a real account and the authenticated journeys behind it (dashboard, invoices, PDF generation, reports), because that needs the owner's production password. No browser click-through was performed; the UI changes are compile- and build-verified only.
 
 ## 5. Ordered next steps
 
-1. Add `DATABASE_URL` and `SESSION_SECRET` (plus the VAPID trio) to the Vercel project, then redeploy.
+1. ~~Add `DATABASE_URL` and `SESSION_SECRET` (plus the VAPID trio) to the Vercel project, then redeploy.~~ Done 2026-12-07.
 2. Re-run the sign-in and journey checks on production.
 3. Add the Google OAuth pair + redirect URI + encryption key to restore the Integrations screen; add `MANUS_API_URL`/`MANUS_API_KEY` only if research summarisation is needed.
 4. Repair migration ledger/journal drift (`0013`–`0018`) before the next schema change.
