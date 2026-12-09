@@ -20,7 +20,7 @@ import { getDb } from "./db";
  */
 
 const SHARED_WORKSPACE_KEY = "agentsplus-shared-workspace";
-const DEFAULT_BKM_URL = "https://bkm-livid.vercel.app";
+const DEFAULT_BKM_URL = "https://bkm-ug2g.vercel.app";
 const recent = new Map<string, number>();
 const inFlight = new Set<string>();
 const DEDUPE_WINDOW_MS = 10 * 60 * 1000;

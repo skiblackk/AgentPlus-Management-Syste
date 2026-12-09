@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from "react";
-import { Activity, AlertTriangle, CheckCircle2, Clock3, ExternalLink, Pencil, Plus, RefreshCw, Trash2 } from "lucide-react";
+import { Activity, AlertTriangle, CheckCircle2, Clock3, ExternalLink, Link2, Pencil, Plus, RefreshCw, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { trpc } from "@/lib/trpc";
 import { relativeTime } from "../format";
-import { Button, Card, Empty, Field, Input, Loading, Modal, PageHeader, Select, Textarea, cls } from "../ui";
+import { Badge, Button, Card, Empty, Field, Input, Loading, Modal, PageHeader, Select, Textarea, cls } from "../ui";
 
 const ENVIRONMENTS = [
   { value: "production", label: "Production" },
@@ -19,6 +19,84 @@ const STATUS_META = {
   unknown: { label: "Not checked yet", tone: "slate" as const },
   paused: { label: "Paused", tone: "amber" as const },
 };
+
+const SEVERITY_TONE: Record<string, "red" | "amber" | "blue" | "violet" | "slate"> = {
+  critical: "red",
+  high: "amber",
+  medium: "blue",
+  low: "slate",
+  warning: "amber",
+  info: "slate",
+};
+
+const toneFor = (severity: string) => SEVERITY_TONE[severity.toLowerCase()] ?? "slate";
+
+/** The BKM bridge: one read that proves the partner link answers with a valid key. */
+function BridgePanel() {
+  const bridge = trpc.bkm.bridge.useQuery();
+  const state = bridge.data;
+  const host = (state?.baseUrl ?? "").replace(/^https?:\/\//, "").replace(/\/$/, "");
+
+  return (
+    <Card
+      title={
+        <span className="bx-bridge-title">
+          <Link2 size={14} /> BKM bridge
+          {state &&
+            (state.reachable ? <Badge tone="green">Connected</Badge> : <Badge tone={state.configured ? "red" : "amber"}>{state.configured ? "No answer" : "No key"}</Badge>)}
+        </span>
+      }
+      subtitle={host ? `Partner link to ${host} — AgentPlus reads BKM's ranked problems with a bridge key.` : "Partner link to BKM — AgentPlus reads BKM's ranked problems with a bridge key."}
+      actions={
+        <Button icon={<RefreshCw size={14} className={bridge.isFetching ? "bx-spin" : ""} />} loading={bridge.isFetching} onClick={() => void bridge.refetch()}>
+          Test link
+        </Button>
+      }
+    >
+      {bridge.isLoading ? (
+        <Loading label="Asking BKM what needs attention" />
+      ) : bridge.error ? (
+        <p className="bx-muted" style={{ fontSize: 12 }}>{bridge.error.message}</p>
+      ) : state && state.reachable ? (
+        <>
+          <div className="bx-bridge-meta">
+            <span className="bx-mon-state up"><i /> Key accepted</span>
+            <span className="bx-muted" style={{ fontSize: 11.5 }}>
+              {state.summary.reports} report{state.summary.reports === 1 ? "" : "s"} in the last {state.summary.windowDays} days
+              {state.summary.lastReportAt ? ` · last ${relativeTime(state.summary.lastReportAt)}` : ""}
+            </span>
+          </div>
+          {Object.keys(state.summary.counts).length > 0 && (
+            <div className="bx-bridge-counts">
+              {Object.entries(state.summary.counts).map(([severity, count]) => (
+                <Badge key={severity} tone={toneFor(severity)}>{count} {severity}</Badge>
+              ))}
+            </div>
+          )}
+          {state.summary.tackleFirst.length > 0 ? (
+            <ul className="bx-bridge-issues">
+              {state.summary.tackleFirst.slice(0, 5).map((issue, index) => (
+                <li key={`${issue.title}-${index}`} className="bx-bridge-issue">
+                  <Badge tone={toneFor(issue.severity)}>{issue.severity}</Badge>
+                  <b>{issue.title}</b>
+                  <span className="bx-bridge-note">
+                    {issue.occurrences}× {issue.area ? `· ${issue.area}` : ""}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="bx-muted" style={{ fontSize: 12 }}>BKM reports nothing to fix in this window.</p>
+          )}
+        </>
+      ) : (
+        <p className="bx-muted" style={{ fontSize: 12 }}>
+          {state ? state.message : "The bridge did not report its state."}
+        </p>
+      )}
+    </Card>
+  );
+}
 
 export default function Monitor() {
   const utils = trpc.useUtils();
@@ -301,6 +379,10 @@ export default function Monitor() {
           </div>
         )}
       </Card>
+
+      <div style={{ marginTop: 14 }}>
+        <BridgePanel />
+      </div>
 
       <p className="bx-muted" style={{ fontSize: 11.5, marginTop: 12, display: "flex", alignItems: "center", gap: 7 }}>
         <AlertTriangle size={13} />

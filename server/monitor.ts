@@ -1,5 +1,5 @@
 import { TRPCError } from "@trpc/server";
-import { and, asc, desc, eq, inArray, lt } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, like, lt } from "drizzle-orm";
 import { z } from "zod";
 import { MONITOR_ENVIRONMENTS, projectMonitorChecks, projectMonitors } from "../drizzle/schema";
 import { protectedProcedure, router } from "./_core/trpc";
@@ -125,7 +125,7 @@ export const STARTER_MONITORS = [
   },
   {
     name: "BKM Associates",
-    url: "https://bkm-livid.vercel.app",
+    url: "https://bkm-ug2g.vercel.app",
     description: "Operations control room for BKM Audit, Tax and Advisory.",
     environment: "production" as const,
     repo: "skiblackk/bkm",
@@ -152,6 +152,28 @@ export const STARTER_MONITORS = [
     repo: "skiblackk/daffyfx",
   },
 ];
+
+/* ------------------------------------------------------------------ */
+/* Retired hosts                                                       */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Hosts that stopped serving. Vercel disables an old deployment project, so a monitor
+ * row on it reports Unreachable for ever. Rows are moved to the host that answers.
+ */
+export const RETIRED_HOSTS: Record<string, string> = {
+  "bkm-livid.vercel.app": "https://bkm-ug2g.vercel.app",
+};
+
+async function moveRetiredHosts(actorState: Actor) {
+  const { db, workspace } = actorState;
+  for (const [dead, live] of Object.entries(RETIRED_HOSTS)) {
+    await db
+      .update(projectMonitors)
+      .set({ url: live })
+      .where(and(eq(projectMonitors.workspaceId, workspace.id), like(projectMonitors.url, `%${dead}%`)));
+  }
+}
 
 /* ------------------------------------------------------------------ */
 /* Router                                                              */
@@ -192,24 +214,27 @@ async function seedStarters(actorState: Actor) {
     .from(projectMonitors)
     .where(eq(projectMonitors.workspaceId, workspace.id))
     .limit(1);
-  if (existing) return;
-  try {
-    await db.insert(projectMonitors).values(
-      STARTER_MONITORS.map((starter, index) => ({
-        workspaceId: workspace.id,
-        name: starter.name,
-        url: starter.url,
-        description: starter.description,
-        environment: starter.environment,
-        repo: starter.repo,
-        active: true,
-        sortOrder: index,
-        createdBy: userId,
-      }))
-    );
-  } catch {
-    // Another request seeded at the same moment.
+  if (!existing) {
+    try {
+      await db.insert(projectMonitors).values(
+        STARTER_MONITORS.map((starter, index) => ({
+          workspaceId: workspace.id,
+          name: starter.name,
+          url: starter.url,
+          description: starter.description,
+          environment: starter.environment,
+          repo: starter.repo,
+          active: true,
+          sortOrder: index,
+          createdBy: userId,
+        }))
+      );
+    } catch {
+      // Another request seeded at the same moment.
+    }
   }
+  // Rows saved before a host was retired still point at it.
+  await moveRetiredHosts(actorState);
 }
 
 /** True when MySQL rejected a query because the monitor tables have not been migrated yet. */

@@ -1248,6 +1248,22 @@
 
 .bx-mon-actions { display: inline-flex; align-items: center; gap: 2px; justify-content: flex-end; }
 
+/* Partner bridge card, under the project table. */
+.bx-bridge-title { display: inline-flex; align-items: center; gap: 7px; }
+.bx-bridge-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
+.bx-bridge-counts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.bx-bridge-issues {
+  margin: 12px 0 0; padding: 0; list-style: none; display: flex; flex-direction: column;
+  border: 1px solid var(--bx-line); border-radius: 10px; overflow: hidden;
+}
+.bx-bridge-issue {
+  display: flex; align-items: center; gap: 9px; padding: 9px 12px;
+  border-top: 1px solid var(--bx-line); font-size: 12px; color: var(--bx-ink);
+}
+.bx-bridge-issue:first-child { border-top: 0; }
+.bx-bridge-issue b { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bx-bridge-note { margin-left: auto; flex: none; color: var(--bx-faint); font-size: 11px; white-space: nowrap; }
+
 /* Overview masthead: a ruled register, not a gradient dashboard card. */
 .bx-dev-hero {
   min-height: 0; padding: 0; display: block; border-radius: 14px;
