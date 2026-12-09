@@ -13,7 +13,7 @@ import {
   Users,
 } from "lucide-react";
 import { trpc } from "@/lib/trpc";
-import { countryLabel, money, moneyEach, relativeTime, shortDate } from "../format";
+import { countryLabel, money, moneyEach, moneyIn, relativeTime, shortDate } from "../format";
 import { Badge, Card, Empty, Loading, PageHeader, StatusBadge } from "../ui";
 
 export default function ControlRoom() {
@@ -120,6 +120,7 @@ export default function ControlRoom() {
             <dt>Website</dt><dd>{data.workspace.websiteUrl || "Not set"}</dd>
             <dt>Logo</dt><dd>{data.workspace.logoUrl ? "Uploaded" : "Not set"}</dd>
             <dt>Currency</dt><dd>USD</dd>
+            <dt>Revenue</dt><dd>{moneyIn(data.companyRevenue.amountMinor, data.companyRevenue.currency)} · as of {shortDate(data.companyRevenue.asOf)}</dd>
           </dl>
           <p className="bx-hint">
             Logo and website are editable from the workspace button in the sidebar.{" "}

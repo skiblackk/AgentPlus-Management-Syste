@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { Link } from "wouter";
 import {
   ArrowUpRight,
@@ -17,8 +18,8 @@ import {
 import { trpc } from "@/lib/trpc";
 import { toast } from "sonner";
 import { Donut, TrendChart, BarList, Columns } from "../charts";
-import { compactMoney, money, moneyEach, monthLabel, shortDate, todayIso } from "../format";
-import { Button, Card, Empty, Loading, Progress, StatusBadge } from "../ui";
+import { DOCUMENT_CURRENCIES, compactMoney, money, moneyEach, moneyIn, monthLabel, shortDate, todayIso } from "../format";
+import { Button, Card, Empty, Field, Input, Loading, Modal, Progress, Select, StatusBadge } from "../ui";
 
 const iconFor = (kind: string) => {
   if (kind.startsWith("client")) return <UserPlus size={13} />;
@@ -31,6 +32,17 @@ const iconFor = (kind: string) => {
 export default function Dashboard() {
   const query = trpc.business.dashboard.useQuery();
   const session = trpc.business.session.useQuery();
+  const utils = trpc.useUtils();
+  const [revenueOpen, setRevenueOpen] = useState(false);
+  const [revenueDraft, setRevenueDraft] = useState({ amount: "", currency: "USD" as "USD" | "KES", asOf: todayIso(), note: "" });
+  const saveRevenue = trpc.business.revenue.update.useMutation({
+    onSuccess: async () => {
+      toast.success("Company revenue updated");
+      setRevenueOpen(false);
+      await Promise.all([utils.business.dashboard.invalidate(), utils.business.admin.overview.invalidate()]);
+    },
+    onError: error => toast.error(error.message),
+  });
 
   if (query.isLoading) return <Loading label="Loading your business overview" />;
   if (query.error) {
@@ -109,6 +121,37 @@ export default function Dashboard() {
               </div>
             </article>
           </div>
+
+          {data.companyRevenue && (
+            <Card
+              title="Company revenue"
+              subtitle="The current revenue figure you report for the company. It is separate from the received payments above."
+              actions={
+                <Button
+                  size="sm"
+                  icon={<CircleDollarSign size={13} />}
+                  onClick={() => {
+                    const figures = query.data?.companyRevenue;
+                    setRevenueDraft({
+                      amount: figures && figures.amountMinor > 0 ? (figures.amountMinor / 100).toFixed(2) : "",
+                      currency: figures?.currency === "KES" ? "KES" : "USD",
+                      asOf: figures?.asOf ?? todayIso(),
+                      note: figures?.note ?? "",
+                    });
+                    setRevenueOpen(true);
+                  }}
+                >
+                  Update figure
+                </Button>
+              }
+            >
+              <div style={{ display: "flex", alignItems: "baseline", gap: 12, flexWrap: "wrap" }}>
+                <b style={{ fontSize: 26 }}>{moneyIn(data.companyRevenue.amountMinor, data.companyRevenue.currency)}</b>
+                <span className="bx-muted">as of {shortDate(data.companyRevenue.asOf)}</span>
+              </div>
+              {data.companyRevenue.note && <p className="bx-muted" style={{ marginTop: 6 }}>{data.companyRevenue.note}</p>}
+            </Card>
+          )}
 
           <div className="bx-grid bx-grid-2" style={{ marginTop: 14 }}>
             <Card
@@ -236,6 +279,64 @@ export default function Dashboard() {
             ))}
           </div>
         </Card>
+      )}
+
+      {finance && revenueOpen && (
+        <Modal
+          title="Company revenue"
+          subtitle="Enter the current revenue of the company"
+          onClose={() => setRevenueOpen(false)}
+          footer={
+            <>
+              <Button onClick={() => setRevenueOpen(false)}>Cancel</Button>
+              <Button
+                variant="primary"
+                loading={saveRevenue.isPending}
+                disabled={!revenueDraft.amount || Number(revenueDraft.amount) <= 0 || !revenueDraft.asOf}
+                onClick={() =>
+                  saveRevenue.mutate({
+                    amountMinor: Math.round(Number(revenueDraft.amount) * 100),
+                    currency: revenueDraft.currency,
+                    asOf: revenueDraft.asOf,
+                    note: revenueDraft.note.trim() || null,
+                  })
+                }
+              >
+                Save figure
+              </Button>
+            </>
+          }
+        >
+          <div className="bx-form-grid">
+            <Field label={`Amount (${revenueDraft.currency}) *`}>
+              <Input
+                type="number"
+                min="0"
+                step="0.01"
+                value={revenueDraft.amount}
+                onChange={event => setRevenueDraft({ ...revenueDraft, amount: event.target.value })}
+                placeholder="0.00"
+              />
+            </Field>
+            <Field label="Currency" hint="Amounts are not converted">
+              <Select
+                value={revenueDraft.currency}
+                onChange={event => setRevenueDraft({ ...revenueDraft, currency: event.target.value as "USD" | "KES" })}
+              >
+                {DOCUMENT_CURRENCIES.map(currency => <option key={currency.value} value={currency.value}>{currency.label}</option>)}
+              </Select>
+            </Field>
+            <Field label="As of *"><Input type="date" value={revenueDraft.asOf} onChange={event => setRevenueDraft({ ...revenueDraft, asOf: event.target.value })} /></Field>
+            <Field label="Note" className="full">
+              <Input
+                value={revenueDraft.note}
+                maxLength={200}
+                placeholder="What the figure covers, e.g. all revenue since January"
+                onChange={event => setRevenueDraft({ ...revenueDraft, note: event.target.value })}
+              />
+            </Field>
+          </div>
+        </Modal>
       )}
 
       <p className="bx-muted" style={{ marginTop: 16, fontSize: 11 }}>

@@ -45,6 +45,11 @@ export const workspaces = mysqlTable("workspaces", {
   websiteUrl: varchar("websiteUrl", { length: 2048 }).notNull().default(""),
   /** Company logo as a data URL, embedded in the UI and on generated PDFs. */
   logoUrl: mediumtext("logoUrl"),
+  /** Current company revenue as the owner reports it. Separate from received payments. */
+  revenueMinor: int("revenueMinor").notNull().default(0),
+  revenueCurrency: varchar("revenueCurrency", { length: 3 }).notNull().default("USD"),
+  revenueAsOf: varchar("revenueAsOf", { length: 10 }),
+  revenueNote: varchar("revenueNote", { length: 200 }),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
   updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
 }, table => ({ stableKeyUnique: uniqueIndex("workspaces_stable_key_uq").on(table.stableKey) }));
@@ -411,6 +416,37 @@ export const websiteEvents = mysqlTable("websiteEvents", {
 }));
 
 export type WebsiteEvent = typeof websiteEvents.$inferSelect;
+
+/** The saved admin session for the public agentsplus.online site, one per workspace. */
+export const siteConnections = mysqlTable("siteConnections", {
+  id: int("id").autoincrement().primaryKey(),
+  workspaceId: int("workspaceId").notNull().unique(),
+  /** The site's admin token, sealed with SESSION_SECRET. The API never returns it. */
+  token: text("token").notNull(),
+  connectedBy: int("connectedBy"),
+  connectedAt: createdAt(),
+  lastSyncAt: timestamp("lastSyncAt"),
+  lastError: varchar("lastError", { length: 400 }),
+});
+
+/** A record copied from the public site's admin history: visitors, orders and notifications. */
+export const siteHistory = mysqlTable("siteHistory", {
+  id: int("id").autoincrement().primaryKey(),
+  workspaceId: int("workspaceId").notNull(),
+  kind: varchar("kind", { length: 20 }).notNull(),
+  externalId: varchar("externalId", { length: 190 }).notNull(),
+  title: varchar("title", { length: 200 }).notNull(),
+  detail: varchar("detail", { length: 500 }),
+  status: varchar("status", { length: 60 }),
+  country: varchar("country", { length: 56 }),
+  occurredAt: timestamp("occurredAt").notNull(),
+  createdAt: createdAt(),
+}, table => ({
+  externalUnique: uniqueIndex("site_history_workspace_external_uq").on(table.workspaceId, table.kind, table.externalId),
+  dateIndex: index("site_history_workspace_date_idx").on(table.workspaceId, table.occurredAt),
+}));
+
+export type SiteHistoryRecord = typeof siteHistory.$inferSelect;
 
 export const businessNotifications = mysqlTable("businessNotifications", {
   id: int("id").autoincrement().primaryKey(),

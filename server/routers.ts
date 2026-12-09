@@ -15,6 +15,7 @@ import { employeesRouter } from "./employees";
 import { tasksRouter } from "./tasks";
 import { hrReportsRouter } from "./hrReports";
 import { websiteRouter } from "./website";
+import { siteRouter } from "./siteHistory";
 
 export const appRouter = router({
     // if you need to use socket.io, read and register route in server/_core/index.ts, all api should start with '/api/' so that the gateway can route correctly
@@ -42,6 +43,7 @@ export const appRouter = router({
   business: businessRouter,
   assistant: assistantRouter,
   website: websiteRouter,
+  site: siteRouter,
 });
 
 export type AppRouter = typeof appRouter;

@@ -35,6 +35,7 @@ import { paymentProblem } from "./financeRules";
 import { invoiceDeleteProblem, invoiceLinkProblem, invoiceReassignProblem, repriceProblem } from "./invoiceRules";
 import { accessChangeProblem, roleChangeProblem } from "./teamRules";
 import { ensureWebsiteEventsTable } from "./website";
+import { ensureSiteSchema } from "./siteHistory";
 
 /* ------------------------------------------------------------------ */
 /* Roles and permissions                                               */
@@ -297,6 +298,23 @@ function requireArea(access: Access, area: Area) {
 }
 
 type Db = Awaited<ReturnType<typeof actor>>["db"];
+
+/** The revenue figure the owner reports for the company, separate from recorded payments. */
+export type CompanyRevenue = { amountMinor: number; currency: string; asOf: string | null; note: string | null };
+
+async function readCompanyRevenue(db: Db, workspaceId: number): Promise<CompanyRevenue> {
+  const [row] = await db
+    .select({
+      amountMinor: workspaces.revenueMinor,
+      currency: workspaces.revenueCurrency,
+      asOf: workspaces.revenueAsOf,
+      note: workspaces.revenueNote,
+    })
+    .from(workspaces)
+    .where(eq(workspaces.id, workspaceId))
+    .limit(1);
+  return row ?? { amountMinor: 0, currency: "USD", asOf: null, note: null };
+}
 
 /**
  * Keeps the catalogue on the published price list: adds missing plans, fills prices into untouched
@@ -698,9 +716,45 @@ export const businessRouter = router({
       }),
   }),
 
+  /* ---------------- company revenue ---------------- */
+  revenue: router({
+    /** A reported figure, so the owner can set it in seconds without inventing a transaction. */
+    update: protectedProcedure
+      .input(
+        z.object({
+          amountMinor: nonNegativeMoney,
+          currency: z.enum(["USD", "KES"]),
+          asOf: dateString,
+          note: shortText(200),
+        })
+      )
+      .mutation(async ({ ctx, input }) => {
+        const { db, workspace, userId, access } = await actor(ctx);
+        requireArea(access, "finance");
+        await ensureSiteSchema(db);
+        await db
+          .update(workspaces)
+          .set({
+            revenueMinor: input.amountMinor,
+            revenueCurrency: input.currency,
+            revenueAsOf: input.asOf,
+            revenueNote: input.note ?? null,
+          })
+          .where(eq(workspaces.id, workspace.id));
+        forgetWorkspaceCache();
+        await audit(db, workspace.id, userId, "revenue.update", "workspace", workspace.id, {
+          amountMinor: input.amountMinor,
+          currency: input.currency,
+          asOf: input.asOf,
+        });
+        return { ok: true };
+      }),
+  }),
+
   /* ---------------- dashboard ---------------- */
   dashboard: protectedProcedure.query(async ({ ctx }) => {
     const { db, workspace, role, access } = await actor(ctx);
+    await ensureSiteSchema(db);
     const [txs, docs, clientRows, projectRows, serviceRows, recent] = await Promise.all([
       loadTransactions(db, workspace.id),
       loadDocuments(db, workspace.id),
@@ -787,6 +841,7 @@ export const businessRouter = router({
         acquisition,
         deadlines,
       },
+      companyRevenue: showFinance ? await readCompanyRevenue(db, workspace.id) : null,
       activity: recent,
       hasData: {
         clients: clientRows.length > 0,
@@ -2557,6 +2612,7 @@ export const businessRouter = router({
         throw new TRPCError({ code: "FORBIDDEN", message: "Only owners and admins can open the control room." });
       }
       await ensureWebsiteEventsTable(db);
+      await ensureSiteSchema(db);
       const [fin, clientRows, projectRows, serviceRows, memberRows, userRows, activityRows, auditRows, memoRows, websiteRows] =
         await Promise.all([
           financials(db, workspace.id),
@@ -2613,6 +2669,7 @@ export const businessRouter = router({
           logoUrl: logoHref(workspace),
         },
         role,
+        companyRevenue: await readCompanyRevenue(db, workspace.id),
         money: {
           currency: fin.currency,
           revenueByCurrency: fin.revenueByCurrency,
