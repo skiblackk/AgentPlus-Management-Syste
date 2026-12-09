@@ -165,14 +165,25 @@ export const RETIRED_HOSTS: Record<string, string> = {
   "bkm-livid.vercel.app": "https://bkm-ug2g.vercel.app",
 };
 
+let retiredHostsChecked = false;
+
 async function moveRetiredHosts(actorState: Actor) {
+  // One repair per server instance: a row cannot return to a dead host by itself,
+  // and the monitor is read on every visit.
+  if (retiredHostsChecked) return;
   const { db, workspace } = actorState;
   for (const [dead, live] of Object.entries(RETIRED_HOSTS)) {
+    const stale = await db
+      .select({ id: projectMonitors.id })
+      .from(projectMonitors)
+      .where(and(eq(projectMonitors.workspaceId, workspace.id), like(projectMonitors.url, `%${dead}%`)));
+    if (stale.length === 0) continue;
     await db
       .update(projectMonitors)
       .set({ url: live })
-      .where(and(eq(projectMonitors.workspaceId, workspace.id), like(projectMonitors.url, `%${dead}%`)));
+      .where(and(eq(projectMonitors.workspaceId, workspace.id), inArray(projectMonitors.id, stale.map(row => row.id))));
   }
+  retiredHostsChecked = true;
 }
 
 /* ------------------------------------------------------------------ */
