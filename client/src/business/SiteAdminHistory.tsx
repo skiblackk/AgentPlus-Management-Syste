@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Globe2, KeyRound, RefreshCw, ShieldCheck } from "lucide-react";
+import { AlertTriangle, CheckCircle2, Globe2, KeyRound, RefreshCw, ShieldCheck } from "lucide-react";
 import { toast } from "sonner";
 import { trpc } from "@/lib/trpc";
 import { Button, Card, Empty, Field, Input, Loading } from "./ui";
@@ -21,9 +21,11 @@ const kindLabels: Record<string, string> = {
 export function SiteAdminHistory({ limit = 12, title }: { limit?: number; title?: string }) {
   const utils = trpc.useUtils();
   const history = trpc.site.history.useQuery(undefined, { retry: 0 });
+  const status = trpc.site.status.useQuery(undefined, { retry: 0, staleTime: 60_000 });
   const [password, setPassword] = useState("");
   const [token, setToken] = useState("");
   const [useToken, setUseToken] = useState(false);
+  const [failure, setFailure] = useState<string | null>(null);
 
   const onSuccess = (message: string) => {
     toast.success(message);
@@ -31,20 +33,44 @@ export function SiteAdminHistory({ limit = 12, title }: { limit?: number; title?
     void utils.business.admin.overview.invalidate();
   };
 
+  /** Turns a failed connect into one plain sentence that names the cause. */
+  const failureText = (message: string): string => {
+    const site = status.data;
+    if (site && !site.reachable) {
+      return `${site.siteUrl} does not answer. ${site.detail ?? ""} The history cannot be read until the site is up.`.trim();
+    }
+    if (site && !site.adminPassword && /password|session|401|403/i.test(message)) {
+      return `${site.siteUrl} answers, but it has no admin password set. Set the password at ${site.siteUrl}/agentplus.admin, then connect again.`;
+    }
+    return message;
+  };
+
   const connect = trpc.site.connect.useMutation({
     onSuccess: result => {
       setPassword("");
       setToken("");
+      setFailure(null);
       onSuccess(
         `Connected. ${result.imported} record${result.imported === 1 ? "" : "s"} copied from agentsplus.online.` +
           (result.warning ? ` Some lists did not answer: ${result.warning}` : "")
       );
     },
-    onError: error => toast.error(error.message),
+    onError: error => {
+      const text = failureText(error.message);
+      setFailure(text);
+      toast.error(text);
+      void utils.site.status.invalidate();
+    },
   });
   const sync = trpc.site.sync.useMutation({
-    onSuccess: result => onSuccess(`${result.imported} record${result.imported === 1 ? "" : "s"} copied from agentsplus.online.`),
-    onError: error => toast.error(error.message),
+    onSuccess: result => {
+      setFailure(null);
+      onSuccess(`${result.imported} record${result.imported === 1 ? "" : "s"} copied from agentsplus.online.`);
+    },
+    onError: error => {
+      setFailure(failureText(error.message));
+      toast.error(failureText(error.message));
+    },
   });
   const disconnect = trpc.site.disconnect.useMutation({
     onSuccess: () => onSuccess("The public site history was removed from this workspace."),
@@ -64,6 +90,37 @@ export function SiteAdminHistory({ limit = 12, title }: { limit?: number; title?
 
   const data = history.data;
   const rows = data.rows.slice(0, limit);
+  const site = status.data;
+
+  const check = (
+    <div className="bx-bridge-counts" style={{ marginBottom: 10 }}>
+      {status.isLoading ? (
+        <span className="bx-muted">Checking {data.siteUrl}…</span>
+      ) : site ? (
+        <>
+          <span className="bx-bridge-count" style={{ color: site.reachable ? "#15803d" : "#b91c1c" }}>
+            {site.reachable ? <CheckCircle2 size={12} /> : <AlertTriangle size={12} />} Site answers:{" "}
+            <b>{site.reachable ? "yes" : "no"}</b>
+          </span>
+          <span className="bx-bridge-count" style={{ color: site.adminPassword ? "#15803d" : "#b45309" }}>
+            {site.adminPassword ? <CheckCircle2 size={12} /> : <AlertTriangle size={12} />} Admin password set:{" "}
+            <b>{site.adminPassword ? "yes" : site.reachable ? "no" : "unknown"}</b>
+          </span>
+          <Button size="sm" variant="ghost" icon={<RefreshCw size={12} />} loading={status.isFetching} onClick={() => void status.refetch()}>
+            Check again
+          </Button>
+        </>
+      ) : (
+        <span
+          className="bx-bridge-count"
+          style={{ color: "#b91c1c" }}
+          title={status.error?.message ?? undefined}
+        >
+          <AlertTriangle size={12} /> Site check failed
+        </span>
+      )}
+    </div>
+  );
 
   return (
     <Card
@@ -93,6 +150,12 @@ export function SiteAdminHistory({ limit = 12, title }: { limit?: number; title?
         ) : undefined
       }
     >
+      {check}
+      {failure && (
+        <p className="bx-hint" style={{ color: "#b91c1c", marginBottom: 8 }}>
+          Connect failed: {failure}
+        </p>
+      )}
       {data.connected ? (
         <>
           <div className="bx-bridge-counts" style={{ marginBottom: 10 }}>

@@ -96,6 +96,55 @@ function errorText(body: unknown): string | null {
   return typeof value === "string" && value.trim() ? value.trim().slice(0, 300) : null;
 }
 
+/** A cheap public read, used by the card to say whether the site answers and has an admin password. */
+export type SiteStatus = {
+  siteUrl: string;
+  reachable: boolean;
+  adminPassword: boolean;
+  backend: string | null;
+  checkedAt: Date;
+  detail: string | null;
+};
+
+export async function readSiteStatus(): Promise<SiteStatus> {
+  const siteUrl = siteBaseUrl();
+  const checkedAt = new Date();
+  try {
+    const { status, body } = await siteRequest("/api/status", {
+      method: "GET",
+      headers: { accept: "application/json" },
+    });
+    const record = (body ?? {}) as Record<string, unknown>;
+    if (status >= 400 || !body || typeof body !== "object") {
+      return {
+        siteUrl,
+        reachable: false,
+        adminPassword: false,
+        backend: null,
+        checkedAt,
+        detail: errorText(body) ?? `The site answered ${status} for /api/status.`,
+      };
+    }
+    return {
+      siteUrl,
+      reachable: true,
+      adminPassword: record.adminPassword === true,
+      backend: typeof record.backend === "string" ? record.backend.slice(0, 40) : null,
+      checkedAt,
+      detail: null,
+    };
+  } catch (error) {
+    return {
+      siteUrl,
+      reachable: false,
+      adminPassword: false,
+      backend: null,
+      checkedAt,
+      detail: error instanceof Error ? error.message : "The public site did not answer.",
+    };
+  }
+}
+
 /** Swaps the site admin password for a session token. The password is never stored. */
 async function authenticate(password: string): Promise<string> {
   const { status, body } = await siteRequest("/api/admin-auth", {
@@ -408,6 +457,12 @@ async function siteContext(ctx: TrpcContext) {
 }
 
 export const siteRouter = router({
+  /** Says whether agentsplus.online answers and whether its admin password is set. */
+  status: protectedProcedure.query(async ({ ctx }) => {
+    await siteContext(ctx);
+    return readSiteStatus();
+  }),
+
   history: protectedProcedure.query(async ({ ctx }) => {
     const { db, workspace } = await siteContext(ctx);
     await ensureSiteSchema(db);
