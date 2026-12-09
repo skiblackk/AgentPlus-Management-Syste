@@ -17,6 +17,7 @@ import {
   services,
   transactions,
   users,
+  websiteEvents,
   workspaceMembers,
   workspaces,
 } from "../drizzle/schema";
@@ -33,6 +34,7 @@ import { clientFinanceVisible, redactClientDetail } from "./clientFinance";
 import { paymentProblem } from "./financeRules";
 import { invoiceDeleteProblem, invoiceLinkProblem, invoiceReassignProblem, repriceProblem } from "./invoiceRules";
 import { accessChangeProblem, roleChangeProblem } from "./teamRules";
+import { ensureWebsiteEventsTable } from "./website";
 
 /* ------------------------------------------------------------------ */
 /* Roles and permissions                                               */
@@ -2554,7 +2556,8 @@ export const businessRouter = router({
       if (!has(access, "team")) {
         throw new TRPCError({ code: "FORBIDDEN", message: "Only owners and admins can open the control room." });
       }
-      const [fin, clientRows, projectRows, serviceRows, memberRows, userRows, activityRows, auditRows, memoRows] =
+      await ensureWebsiteEventsTable(db);
+      const [fin, clientRows, projectRows, serviceRows, memberRows, userRows, activityRows, auditRows, memoRows, websiteRows] =
         await Promise.all([
           financials(db, workspace.id),
           db.select().from(clients).where(eq(clients.workspaceId, workspace.id)),
@@ -2590,6 +2593,12 @@ export const businessRouter = router({
             .select({ id: assistantMessages.id })
             .from(assistantMessages)
             .where(eq(assistantMessages.workspaceId, workspace.id)),
+          db
+            .select()
+            .from(websiteEvents)
+            .where(eq(websiteEvents.workspaceId, workspace.id))
+            .orderBy(desc(websiteEvents.occurredAt))
+            .limit(30),
         ]);
       const people = new Map(userRows.map(row => [row.id, row.name ?? row.email ?? `User ${row.id}`]));
       const personName = (id: number | null) => (id ? people.get(id) ?? `User ${id}` : "System");
@@ -2629,6 +2638,20 @@ export const businessRouter = router({
         members: memberRows.map(row => ({ ...row, lastSignedIn: row.lastSignedIn ?? null })),
         activity: activityRows.map(row => ({ ...row, actorName: personName(row.actorUserId) })),
         audit: auditRows.map(row => ({ ...row, actorName: personName(row.actorUserId) })),
+        website: {
+          total: websiteRows.length,
+          visitors: websiteRows.filter(row => row.eventType === "visitor").length,
+          rows: websiteRows.slice(0, 12),
+          countries: [...websiteRows.reduce((all, row) => {
+            const code = row.country ?? null;
+            if (!code) return all;
+            all.set(code, (all.get(code) ?? 0) + 1);
+            return all;
+          }, new Map<string, number>())]
+            .sort((a, b) => b[1] - a[1])
+            .slice(0, 6)
+            .map(([country, count]) => ({ country, count })),
+        },
         recentTransactions: fin.transactions
           .slice()
           .sort((a, b) => b.occurredOn.localeCompare(a.occurredOn) || b.id - a.id)

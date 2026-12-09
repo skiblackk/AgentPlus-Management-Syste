@@ -92,6 +92,33 @@ export const relativeTime = (value: Date | string | null | undefined): string =>
   return date.toLocaleDateString("en-GB", { day: "numeric", month: "short" });
 };
 
+const REGION_NAMES = (() => {
+  try {
+    return new Intl.DisplayNames(["en"], { type: "region" });
+  } catch {
+    return null;
+  }
+})();
+
+/** "KE" → "Kenya"; a stored full name passes through unchanged. */
+export const countryName = (code: string | null | undefined): string => {
+  if (!code) return "Unknown";
+  const text = code.trim();
+  if (!/^[A-Za-z]{2}$/.test(text)) return text;
+  return REGION_NAMES?.of(text.toUpperCase()) ?? text.toUpperCase();
+};
+
+export const countryFlag = (code: string | null | undefined): string => {
+  const text = (code ?? "").trim().toUpperCase();
+  if (!/^[A-Z]{2}$/.test(text) || ["XX", "T1", "ZZ"].includes(text)) return "";
+  return String.fromCodePoint(...[...text].map(letter => 127397 + letter.charCodeAt(0)));
+};
+
+export const countryLabel = (code: string | null | undefined): string => {
+  const flag = countryFlag(code);
+  return flag ? `${flag} ${countryName(code)}` : countryName(code);
+};
+
 export const initials = (name: string | null | undefined): string =>
   (name ?? "?")
     .split(/\s+/)

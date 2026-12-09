@@ -397,6 +397,10 @@ export const websiteEvents = mysqlTable("websiteEvents", {
   source: varchar("source", { length: 180 }),
   page: varchar("page", { length: 500 }),
   summary: varchar("summary", { length: 500 }),
+  /** Country of the visit, taken from the proxy's IP header or the site's payload. */
+  country: varchar("country", { length: 56 }),
+  region: varchar("region", { length: 120 }),
+  city: varchar("city", { length: 120 }),
   payload: json("payload").$type<Record<string, unknown> | null>(),
   occurredAt: timestamp("occurredAt").notNull().defaultNow(),
   createdAt: createdAt(),

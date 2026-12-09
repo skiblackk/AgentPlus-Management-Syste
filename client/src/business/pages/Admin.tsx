@@ -6,13 +6,14 @@ import {
   Database,
   FileText,
   FolderKanban,
+  Globe2,
   Landmark,
   Package,
   ShieldCheck,
   Users,
 } from "lucide-react";
 import { trpc } from "@/lib/trpc";
-import { money, moneyEach, relativeTime, shortDate } from "../format";
+import { countryLabel, money, moneyEach, relativeTime, shortDate } from "../format";
 import { Badge, Card, Empty, Loading, PageHeader, StatusBadge } from "../ui";
 
 export default function ControlRoom() {
@@ -176,7 +177,46 @@ export default function ControlRoom() {
         </Card>
       </div>
 
-      <div className="bx-grid bx-grid-2">
+      <Card
+        title="Website activity"
+        subtitle={`${data.website.total} public-site events · ${data.website.visitors} visitors · linked to the visitors' countries`}
+        flush
+      >
+        <div style={{ padding: "6px 18px 12px" }}>
+          <div className="bx-bridge-counts">
+            {data.website.countries.length === 0 && <span className="bx-muted">No country reported yet.</span>}
+            {data.website.countries.map(row => (
+              <span key={row.country} className="bx-bridge-count"><Globe2 size={12} /> {countryLabel(row.country)} <b>{row.count}</b></span>
+            ))}
+          </div>
+        </div>
+        <div className="bx-table-wrap">
+          <table className="bx-table">
+            <thead><tr><th>When</th><th>Type</th><th>Visitor</th><th>Country</th><th>Page</th><th>Source</th></tr></thead>
+            <tbody>
+              {data.website.rows.length === 0 && (
+                <tr><td colSpan={6}><span className="bx-muted">No website activity mirrored yet.</span></td></tr>
+              )}
+              {data.website.rows.map(row => (
+                <tr key={row.id} className="clickable" onClick={() => navigate("/website")}>
+                  <td className="num">{relativeTime(row.occurredAt)}</td>
+                  <td><StatusBadge status={row.eventType} label={row.eventType.replace(/_/g, " ")} /></td>
+                  <td>{row.name || row.email || row.visitorId || "Anonymous visitor"}</td>
+                  <td>{row.country ? countryLabel(row.country) : <span className="bx-muted">Unknown</span>}</td>
+                  <td>{row.page || "—"}</td>
+                  <td>{row.source || "Direct"}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <p className="bx-hint" style={{ padding: "0 18px 14px" }}>
+          The full visitor list, with each country, is on the{" "}
+          <a className="bx-link" onClick={() => navigate("/website")}>website activity</a> page.
+        </p>
+      </Card>
+
+      <div className="bx-grid bx-grid-2" style={{ marginTop: 14 }}>
         <Card title="Latest documents" subtitle="Invoices, quotations and receipts" flush>
           <div className="bx-table-wrap">
             <table className="bx-table">
