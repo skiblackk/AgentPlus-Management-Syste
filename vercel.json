@@ -4,7 +4,8 @@
   "outputDirectory": "public",
   "functions": {
     "api/[...all].ts": {
-      "includeFiles": "dist/vercel-api.mjs"
+      "includeFiles": "dist/vercel-api.mjs",
+      "maxDuration": 60
     }
   },
   "rewrites": [

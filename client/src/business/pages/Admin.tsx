@@ -15,6 +15,7 @@ import {
 import { trpc } from "@/lib/trpc";
 import { countryLabel, money, moneyEach, moneyIn, relativeTime, shortDate } from "../format";
 import { Badge, Card, Empty, Loading, PageHeader, StatusBadge } from "../ui";
+import { SiteAdminHistory } from "../SiteAdminHistory";
 
 export default function ControlRoom() {
   const [, navigate] = useLocation();
@@ -176,6 +177,10 @@ export default function ControlRoom() {
             </table>
           </div>
         </Card>
+      </div>
+
+      <div style={{ marginBottom: 14 }}>
+        <SiteAdminHistory limit={15} />
       </div>
 
       <Card

@@ -1,6 +1,6 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
 import { TRPCError } from "@trpc/server";
-import { and, desc, eq, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
 import { siteConnections, siteHistory, workspaceMembers } from "../drizzle/schema";
 import { effectiveAccess, has } from "./access";
@@ -12,22 +12,27 @@ import { ensureWorkspace } from "./workspace";
  * Public site admin history.
  *
  * agentsplus.online keeps its own admin area, protected by a password that the
- * site exchanges for a 30-day session token. An owner or admin enters that
- * password here once; the token is sealed with SESSION_SECRET and never leaves
- * the server. The site's visitors, orders and notifications are then copied into
- * this workspace so the history stays readable even when the site is offline.
+ * site exchanges for a session token. An owner or admin enters that password
+ * here once; the token is sealed with SESSION_SECRET and never leaves the
+ * server. The site's own admin records are then copied into this workspace so
+ * the history stays readable even when the site is offline.
  */
 
 const DEFAULT_SITE_URL = "https://agentsplus.online";
-const TIMEOUT_MS = 10_000;
-const MAX_ROWS = 120;
+const TIMEOUT_MS = 8_000;
+const MAX_ROWS_PER_SOURCE = 120;
+const MAX_INSERT = 600;
+const CHUNK = 100;
 
 export function siteBaseUrl(): string {
   return (process.env.AGENTPLUS_SITE_URL?.trim() || DEFAULT_SITE_URL).replace(/\/+$/, "");
 }
 
+export const SITE_KINDS = ["visitor", "order", "inquiry", "subscriber", "notification"] as const;
+export type SiteHistoryKind = (typeof SITE_KINDS)[number];
+
 export type SiteHistoryRow = {
-  kind: "visitor" | "order" | "notification";
+  kind: SiteHistoryKind;
   externalId: string;
   title: string;
   detail: string | null;
@@ -67,44 +72,65 @@ function openToken(stored: string): string {
 /* Reading the public site                                             */
 /* ------------------------------------------------------------------ */
 
-async function siteRequest(path: string, init: RequestInit): Promise<unknown> {
+/** One call to the site. A rejected session is reported as a plain English message, not a 500. */
+async function siteRequest(path: string, init: RequestInit): Promise<{ status: number; body: unknown }> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
   try {
     const response = await fetch(`${siteBaseUrl()}${path}`, { ...init, signal: controller.signal, cache: "no-store" });
-    if (response.status === 401 || response.status === 403) {
-      throw new Error("The public site rejected the saved admin session. Connect again with the site admin password.");
-    }
-    if (!response.ok) throw new Error(`The public site answered ${response.status} for ${path}.`);
-    return await response.json().catch(() => null);
+    const body = await response.json().catch(() => null);
+    return { status: response.status, body };
   } catch (error) {
     if (error instanceof Error && error.name === "AbortError") {
-      throw new Error("The public site did not answer within ten seconds.");
+      throw new Error(`The public site did not answer ${path} within ten seconds.`);
     }
-    throw error;
+    throw new Error(`The public site could not be reached for ${path}.`);
   } finally {
     clearTimeout(timer);
   }
 }
 
+function errorText(body: unknown): string | null {
+  if (!body || typeof body !== "object") return null;
+  const value = (body as Record<string, unknown>).error;
+  return typeof value === "string" && value.trim() ? value.trim().slice(0, 300) : null;
+}
+
+/** Swaps the site admin password for a session token. The password is never stored. */
 async function authenticate(password: string): Promise<string> {
-  const body = (await siteRequest("/api/admin-auth", {
+  const { status, body } = await siteRequest("/api/admin-auth", {
     method: "POST",
     headers: { accept: "application/json", "content-type": "application/json" },
     body: JSON.stringify({ password }),
-  })) as { ok?: boolean; token?: string } | null;
-  if (!body?.ok || typeof body.token !== "string" || !body.token) {
-    throw new Error("The public site did not accept that password.");
+  });
+  const result = (body ?? {}) as { ok?: boolean; token?: string };
+  if (result.ok && typeof result.token === "string" && result.token) return result.token;
+  if (status === 401 || status === 403) {
+    throw new Error(
+      errorText(body) ??
+        "The public site did not accept that password. Check it at agentsplus.online/agentplus.admin. If the site has no admin password set, set one there first."
+    );
   }
-  return body.token;
+  if (!result.ok) throw new Error(errorText(body) ?? `The public site answered ${status} for the admin sign-in.`);
+  throw new Error("The public site accepted the password but sent no session. Try again.");
 }
 
+/** The site's own admin lists, in the order the admin area shows them. */
+const SOURCES: { path: string; key: string; kind: SiteHistoryKind }[] = [
+  { path: "/api/visitors", key: "visitors", kind: "visitor" },
+  { path: "/api/orders", key: "orders", kind: "order" },
+  { path: "/api/inquiries", key: "inquiries", kind: "inquiry" },
+  { path: "/api/subscribers", key: "subscribers", kind: "subscriber" },
+  { path: "/api/notification-history", key: "notifications", kind: "notification" },
+];
+
+/** Takes the named list, or the first list in the body, so a renamed field still reads. */
 function rowsOf(body: unknown, key: string): Record<string, unknown>[] {
   if (!body || typeof body !== "object") return [];
-  const value = (body as Record<string, unknown>)[key];
-  return Array.isArray(value)
-    ? value.filter((row): row is Record<string, unknown> => Boolean(row) && typeof row === "object")
-    : [];
+  const record = body as Record<string, unknown>;
+  const direct = record[key];
+  const list = Array.isArray(direct) ? direct : Object.values(record).find(Array.isArray);
+  return Array.isArray(list) ? list.filter((row): row is Record<string, unknown> => Boolean(row) && typeof row === "object") : [];
 }
 
 function readText(row: Record<string, unknown>, keys: string[], max: number): string | null {
@@ -116,12 +142,22 @@ function readText(row: Record<string, unknown>, keys: string[], max: number): st
   return null;
 }
 
+const TIMESTAMP_MIN = Date.UTC(2000, 0, 1);
+const TIMESTAMP_MAX = Date.UTC(2038, 0, 1);
+
+/** MySQL timestamps stop in 2038, so an odd site value becomes "now" instead of a failed insert. */
+function safeDate(date: Date): Date {
+  const time = date.getTime();
+  if (!Number.isFinite(time) || time < TIMESTAMP_MIN || time > TIMESTAMP_MAX) return new Date();
+  return date;
+}
+
 function readDate(row: Record<string, unknown>, keys: string[]): Date {
   for (const key of keys) {
     const value = row[key];
     if (typeof value !== "string" && typeof value !== "number") continue;
-    const date = typeof value === "number" ? new Date(value) : new Date(value);
-    if (!Number.isNaN(date.getTime())) return date;
+    const date = new Date(value);
+    if (!Number.isNaN(date.getTime())) return safeDate(date);
   }
   return new Date();
 }
@@ -152,121 +188,194 @@ function digest(value: string): string {
   return createHash("sha1").update(value).digest("hex").slice(0, 16);
 }
 
+const ID_KEYS = ["id", "_id", "sessionId", "session_id", "reference", "orderId", "order_id"];
+const COUNTRY_KEYS = ["country", "countryCode", "country_code", "geo_country", "geoCountry"];
+
 function externalId(row: Record<string, unknown>, kind: string, index: number): string {
-  const id = readText(row, ["id", "_id", "sessionId", "session_id", "reference", "orderId", "order_id"], 80);
+  const id = readText(row, ID_KEYS, 80);
   if (id) return id;
-  const label = readText(row, ["email", "title", "subject", "name"], 120) ?? "";
+  const label = readText(row, ["email", "title", "subject", "name", "nameOrEmail"], 120) ?? "";
   return `${kind}-${index}-${digest(label + JSON.stringify(row))}`;
 }
 
-const VISITOR_KEYS = ["createdAt", "created_at", "visitedAt", "timestamp", "lastSeen", "last_seen"];
+const VISITOR_KEYS = ["createdAt", "created_at", "visitedAt", "visited_at", "timestamp", "lastSeen", "last_seen"];
 const ORDER_KEYS = ["createdAt", "created_at", "createdOn", "date", "updatedAt", "updated_at"];
 const NOTICE_KEYS = ["sentAt", "sent_at", "createdAt", "created_at", "date", "timestamp"];
 
-function toRows(bodies: unknown[], error: unknown): { rows: SiteHistoryRow[]; warning: string | null } {
-  const [visitorBody, orderBody, noticeBody] = bodies;
-  const rows: SiteHistoryRow[] = [];
+const MAPPERS: Record<SiteHistoryKind, (row: Record<string, unknown>, index: number) => SiteHistoryRow> = {
+  visitor: (row, index) => ({
+    kind: "visitor",
+    externalId: externalId(row, "visitor", index),
+    title: readText(row, ["name", "email", "visitorName", "sessionId", "session_id"], 120) ?? "Anonymous visitor",
+    detail: joinDetail(
+      [
+        readText(row, ["page", "path", "url", "lastPage"], 200),
+        readText(row, ["referrer", "source", "utm_source"], 160),
+        readText(row, ["device", "deviceType", "browser"], 60),
+        readText(row, ["city", "town", "geo_city"], 120),
+      ],
+      row
+    ),
+    status: readText(row, ["status", "type", "visitorType"], 60),
+    country: asCountry(readText(row, COUNTRY_KEYS, 56)),
+    occurredAt: readDate(row, VISITOR_KEYS),
+  }),
 
-  rowsOf(visitorBody, "visitors").forEach((row, index) => {
-    const country = asCountry(readText(row, ["country", "countryCode", "country_code", "geo_country"], 56));
-    const city = readText(row, ["city", "town", "geo_city"], 120);
-    rows.push({
-      kind: "visitor",
-      externalId: externalId(row, "visitor", index),
-      title: readText(row, ["name", "email", "visitorName", "sessionId", "session_id"], 120) ?? "Anonymous visitor",
-      detail: joinDetail(
-        [
-          readText(row, ["page", "path", "url", "lastPage"], 200),
-          readText(row, ["referrer", "source", "utm_source"], 160),
-          readText(row, ["device", "deviceType", "browser"], 60),
-          city,
-        ],
-        row
-      ),
-      status: readText(row, ["status", "type", "visitorType"], 60),
-      country,
-      occurredAt: readDate(row, VISITOR_KEYS),
-    });
-  });
+  order: (row, index) => ({
+    kind: "order",
+    externalId: externalId(row, "order", index),
+    title:
+      readText(row, ["customerName", "customer_name", "name", "customerEmail", "email"], 120) ??
+      `Order ${readText(row, ID_KEYS, 40) ?? index + 1}`,
+    detail: joinDetail(
+      [
+        readText(row, ["service", "package", "subject", "project"], 160),
+        readText(row, ["email", "customerEmail", "customer_email", "phone"], 160),
+        readText(row, ["amount", "total", "budget", "price"], 40),
+        readText(row, ["company", "website"], 120),
+      ],
+      row
+    ),
+    status: readText(row, ["status", "stage", "paymentStatus", "payment_status"], 60),
+    country: asCountry(readText(row, COUNTRY_KEYS, 56)),
+    occurredAt: readDate(row, ORDER_KEYS),
+  }),
 
-  rowsOf(orderBody, "orders").forEach((row, index) => {
-    const id = readText(row, ["id", "orderId", "order_id", "reference"], 80);
-    rows.push({
-      kind: "order",
-      externalId: externalId(row, "order", index),
-      title: readText(row, ["customerName", "customer_name", "name", "customerEmail", "email"], 120) ?? `Order ${id ?? index + 1}`,
-      detail: joinDetail(
-        [
-          readText(row, ["service", "package", "subject", "project"], 160),
-          readText(row, ["email", "customerEmail", "customer_email", "phone"], 160),
-          readText(row, ["company", "website"], 120),
-        ],
-        row
-      ),
-      status: readText(row, ["status", "stage", "paymentStatus", "payment_status"], 60),
-      country: asCountry(readText(row, ["country", "countryCode", "country_code"], 56)),
-      occurredAt: readDate(row, ORDER_KEYS),
-    });
-  });
+  inquiry: (row, index) => ({
+    kind: "inquiry",
+    externalId: externalId(row, "inquiry", index),
+    title: readText(row, ["name", "customerName", "customer_name", "email"], 120) ?? "Inquiry",
+    detail: joinDetail(
+      [
+        readText(row, ["service", "subject", "budget", "project"], 160),
+        readText(row, ["email", "phone"], 160),
+        readText(row, ["message", "body", "detail"], 300),
+      ],
+      row
+    ),
+    status: readText(row, ["status", "stage", "type"], 60),
+    country: asCountry(readText(row, COUNTRY_KEYS, 56)),
+    occurredAt: readDate(row, [...ORDER_KEYS, ...NOTICE_KEYS]),
+  }),
 
-  rowsOf(noticeBody, "notifications").forEach((row, index) => {
-    rows.push({
-      kind: "notification",
-      externalId: externalId(row, "notification", index),
-      title: readText(row, ["title", "subject", "type", "kind", "event"], 160) ?? "Notification",
-      detail: joinDetail(
-        [
-          readText(row, ["body", "message", "text", "emailSubject", "detail"], 300),
-          readText(row, ["to", "recipient", "channel", "email"], 120),
-        ],
-        row
-      ),
-      status: readText(row, ["channel", "status", "type"], 60),
-      country: asCountry(readText(row, ["country", "countryCode", "country_code"], 56)),
-      occurredAt: readDate(row, NOTICE_KEYS),
-    });
-  });
+  subscriber: (row, index) => ({
+    kind: "subscriber",
+    externalId: externalId(row, "subscriber", index),
+    title: readText(row, ["email", "name"], 200) ?? "Subscriber",
+    detail: joinDetail(
+      [readText(row, ["source", "page", "referrer"], 160), readText(row, ["city", "town"], 120)],
+      row
+    ),
+    status: readText(row, ["status", "source"], 60) ?? "subscribed",
+    country: asCountry(readText(row, COUNTRY_KEYS, 56)),
+    occurredAt: readDate(row, [...NOTICE_KEYS, ...VISITOR_KEYS]),
+  }),
 
-  rows.sort((a, b) => b.occurredAt.getTime() - a.occurredAt.getTime());
-  return {
-    rows: rows.slice(0, MAX_ROWS * 3),
-    warning: error instanceof Error ? error.message : null,
-  };
-}
+  notification: (row, index) => ({
+    kind: "notification",
+    externalId: externalId(row, "notification", index),
+    title: readText(row, ["title", "subject", "type", "kind", "event"], 160) ?? "Notification",
+    detail: joinDetail(
+      [
+        readText(row, ["body", "message", "text", "emailSubject", "detail"], 300),
+        readText(row, ["to", "recipient", "channel", "email"], 120),
+      ],
+      row
+    ),
+    status: readText(row, ["channel", "status", "type"], 60),
+    country: asCountry(readText(row, COUNTRY_KEYS, 56)),
+    occurredAt: readDate(row, NOTICE_KEYS),
+  }),
+};
 
-async function pullSiteHistory(token: string): Promise<{ rows: SiteHistoryRow[]; warning: string | null }> {
+type Pulled = {
+  rows: SiteHistoryRow[];
+  /** The kinds the site answered for. Only these copies are replaced. */
+  kinds: SiteHistoryKind[];
+  warning: string | null;
+};
+
+async function pullSiteHistory(token: string): Promise<Pulled> {
   const headers = { accept: "application/json", authorization: `Bearer ${token}` };
-  const responses = await Promise.allSettled([
-    siteRequest("/api/visitors", { method: "GET", headers }),
-    siteRequest("/api/orders", { method: "GET", headers }),
-    siteRequest("/api/notification-history", { method: "GET", headers }),
-  ]);
-  const bodies = responses.map(result => (result.status === "fulfilled" ? result.value : null));
-  const failures = responses.flatMap(result => (result.status === "rejected" ? [result.reason] : []));
-  if (failures.length === responses.length) {
-    const first = failures[0];
-    throw first instanceof Error ? first : new Error("The public site admin history could not be read.");
+  const responses = await Promise.allSettled(SOURCES.map(source => siteRequest(source.path, { method: "GET", headers })));
+
+  const collected: Record<string, unknown>[] = [];
+  const kinds: SiteHistoryKind[] = [];
+  const problems: string[] = [];
+
+  responses.forEach((result, index) => {
+    const source = SOURCES[index];
+    if (result.status === "rejected") {
+      problems.push(`${source.path}: ${result.reason instanceof Error ? result.reason.message : "no answer"}`);
+      return;
+    }
+    if (result.value.status === 401 || result.value.status === 403) {
+      problems.push(`${source.path}: the site rejected the session`);
+      return;
+    }
+    if (result.value.status >= 400) {
+      problems.push(`${source.path}: the site answered ${result.value.status}`);
+      return;
+    }
+    const rows = rowsOf(result.value.body, source.key).slice(0, MAX_ROWS_PER_SOURCE);
+    kinds.push(source.kind);
+    rows.forEach((row, index) => collected.push({ ...row, __kind: source.kind, __index: index }));
+  });
+
+  if (kinds.length === 0) {
+    const rejected = responses.every(result => result.status === "rejected" || result.value.status === 401 || result.value.status === 403);
+    throw new Error(
+      rejected
+        ? "The public site rejected the saved admin session. Connect again with the site admin password."
+        : `The public site admin history could not be read. ${problems[0] ?? ""}`.trim()
+    );
   }
-  return toRows(bodies, failures[0]);
+
+  const seen = new Set<string>();
+  const rows: SiteHistoryRow[] = [];
+  for (const raw of collected) {
+    const kind = raw.__kind as SiteHistoryKind;
+    const index = Number(raw.__index ?? 0);
+    const mapped = MAPPERS[kind](raw, index);
+    const key = `${mapped.kind}:${mapped.externalId}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    rows.push(mapped);
+  }
+  rows.sort((a, b) => b.occurredAt.getTime() - a.occurredAt.getTime());
+
+  return {
+    rows: rows.slice(0, MAX_INSERT),
+    kinds,
+    warning: problems.length ? problems.join(" · ").slice(0, 400) : null,
+  };
 }
 
 /* ------------------------------------------------------------------ */
 /* Writing the copy into this workspace                                */
 /* ------------------------------------------------------------------ */
 
-async function syncWorkspace(db: Db, workspaceId: number, token: string): Promise<number> {
-  const { rows, warning } = await pullSiteHistory(token);
+/** Replaces only the lists the site answered for, so one failed endpoint never wipes good rows. */
+async function storeRows(db: Db, workspaceId: number, pulled: Pulled): Promise<void> {
   await db.transaction(async tx => {
-    await tx.delete(siteHistory).where(eq(siteHistory.workspaceId, workspaceId));
-    if (rows.length > 0) {
-      await tx.insert(siteHistory).values(rows.map(row => ({ workspaceId, ...row })));
+    await tx
+      .delete(siteHistory)
+      .where(and(eq(siteHistory.workspaceId, workspaceId), inArray(siteHistory.kind, pulled.kinds)));
+    for (let start = 0; start < pulled.rows.length; start += CHUNK) {
+      const slice = pulled.rows.slice(start, start + CHUNK);
+      await tx.insert(siteHistory).values(slice.map(row => ({ workspaceId, ...row })));
     }
   });
   await db
     .update(siteConnections)
-    .set({ lastSyncAt: new Date(), lastError: warning })
+    .set({ lastSyncAt: new Date(), lastError: pulled.warning })
     .where(eq(siteConnections.workspaceId, workspaceId));
-  return rows.length;
+}
+
+async function syncWorkspace(db: Db, workspaceId: number, token: string): Promise<number> {
+  const pulled = await pullSiteHistory(token);
+  await storeRows(db, workspaceId, pulled);
+  return pulled.rows.length;
 }
 
 async function storedToken(db: Db, workspaceId: number): Promise<string | null> {
@@ -316,8 +425,12 @@ export const siteRouter = router({
       .from(siteHistory)
       .where(eq(siteHistory.workspaceId, workspace.id))
       .orderBy(desc(siteHistory.occurredAt))
-      .limit(MAX_ROWS);
+      .limit(150);
     const counts = rows.reduce<Record<string, number>>((all, row) => ({ ...all, [row.kind]: (all[row.kind] ?? 0) + 1 }), {});
+    const countries = rows.reduce<Record<string, number>>(
+      (all, row) => (row.country ? { ...all, [row.country]: (all[row.country] ?? 0) + 1 } : all),
+      {} as Record<string, number>
+    );
     return {
       siteUrl: siteBaseUrl(),
       connected: Boolean(connection),
@@ -325,24 +438,47 @@ export const siteRouter = router({
       lastSyncAt: connection?.lastSyncAt ?? null,
       lastError: connection?.lastError ?? null,
       counts,
+      countries: Object.entries(countries)
+        .sort((a, b) => b[1] - a[1])
+        .map(([country, count]) => ({ country, count })),
       rows,
     };
   }),
 
+  /** Sign in with the site admin password, or paste the site's saved session token instead. */
   connect: protectedProcedure
-    .input(z.object({ password: z.string().min(1).max(200) }))
+    .input(
+      z
+        .object({
+          password: z.string().min(1).max(200).optional(),
+          token: z.string().min(10).max(4000).optional(),
+        })
+        .refine(value => Boolean(value.password || value.token), { message: "Enter the site admin password." })
+    )
     .mutation(async ({ ctx, input }) => {
       const { db, workspace, userId } = await siteContext(ctx);
       await ensureSiteSchema(db);
       try {
-        const token = await authenticate(input.password);
+        if (input.token) {
+          // Read once before saving, so a stale pasted session is never stored.
+          const pulled = await pullSiteHistory(input.token.trim());
+          const sealed = sealToken(input.token.trim());
+          await db
+            .insert(siteConnections)
+            .values({ workspaceId: workspace.id, token: sealed, connectedBy: userId })
+            .onDuplicateKeyUpdate({ set: { token: sealed, connectedBy: userId, connectedAt: new Date(), lastError: null } });
+          await storeRows(db, workspace.id, pulled);
+          return { ok: true, imported: pulled.rows.length, warning: pulled.warning };
+        }
+        const token = await authenticate(input.password!);
+        const pulled = await pullSiteHistory(token);
         const sealed = sealToken(token);
         await db
           .insert(siteConnections)
           .values({ workspaceId: workspace.id, token: sealed, connectedBy: userId })
           .onDuplicateKeyUpdate({ set: { token: sealed, connectedBy: userId, connectedAt: new Date(), lastError: null } });
-        const imported = await syncWorkspace(db, workspace.id, token);
-        return { ok: true, imported };
+        await storeRows(db, workspace.id, pulled);
+        return { ok: true, imported: pulled.rows.length, warning: pulled.warning };
       } catch (error) {
         throw siteError(error);
       }
