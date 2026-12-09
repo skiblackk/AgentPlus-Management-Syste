@@ -305,7 +305,11 @@ async function recomputeProjectProgress(db: Db, projectId: number, workspaceId: 
     .select({ done: projectTodos.done })
     .from(projectTodos)
     .where(and(eq(projectTodos.projectId, projectId), eq(projectTodos.workspaceId, workspaceId)));
-  if (rows.length === 0) return;
+  if (rows.length === 0) {
+    // No to-dos left: reset delivery percent so manual entry can take over again.
+    await db.update(projects).set({ progress: 0 }).where(eq(projects.id, projectId));
+    return;
+  }
   const done = rows.filter(r => r.done).length;
   const percent = Math.round((done / rows.length) * 100);
   await db.update(projects).set({ progress: percent }).where(eq(projects.id, projectId));
@@ -1422,14 +1426,22 @@ export const businessRouter = router({
       .mutation(async ({ ctx, input }) => {
         const { db, workspace, role, userId, access } = await actor(ctx);
         requireArea(access, "projects");
+        await ensureProjectTodosSchema(db);
         const [existing] = await db
           .select()
           .from(projects)
           .where(and(eq(projects.id, input.id), eq(projects.workspaceId, workspace.id)))
           .limit(1);
         if (!existing) throw new TRPCError({ code: "NOT_FOUND", message: "Project not found" });
+        // While to-dos exist, progress is driven by them, so a manual value is ignored.
+        const hasTodos = (await db
+          .select({ id: projectTodos.id })
+          .from(projectTodos)
+          .where(and(eq(projectTodos.projectId, input.id), eq(projectTodos.workspaceId, workspace.id)))
+          .limit(1)).length > 0;
         const patch: Record<string, unknown> = {};
         for (const key of ["name", "description", "serviceCategory", "budgetMinor", "startDate", "deadline", "status", "progress", "notes", "clientId"] as const) {
+          if (key === "progress" && hasTodos) continue;
           if (input[key] !== undefined) patch[key] = input[key];
         }
         if (Object.keys(patch).length === 0) return { ok: true };

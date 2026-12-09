@@ -62,15 +62,15 @@ export default function ProjectDetail() {
   const [todoTitle, setTodoTitle] = useState("");
   const todos = trpc.business.projectTodos.list.useQuery({ projectId }, { enabled: Number.isFinite(projectId) });
   const createTodo = trpc.business.projectTodos.create.useMutation({
-    onSuccess: async () => { setTodoTitle(""); await invalidate(); await todos.refetch(); },
+    onSuccess: async () => { setTodoTitle(""); await utils.business.projects.get.invalidate({ id: projectId }); await utils.business.projects.list.invalidate(); await todos.refetch(); },
     onError: error => toast.error(error.message),
   });
   const toggleTodo = trpc.business.projectTodos.toggle.useMutation({
-    onSuccess: async () => { await invalidate(); await todos.refetch(); },
+    onSuccess: async () => { await utils.business.projects.get.invalidate({ id: projectId }); await utils.business.projects.list.invalidate(); await todos.refetch(); },
     onError: error => toast.error(error.message),
   });
   const deleteTodo = trpc.business.projectTodos.delete.useMutation({
-    onSuccess: async () => { await invalidate(); await todos.refetch(); },
+    onSuccess: async () => { await utils.business.projects.get.invalidate({ id: projectId }); await utils.business.projects.list.invalidate(); await todos.refetch(); },
     onError: error => toast.error(error.message),
   });
 
@@ -117,7 +117,7 @@ export default function ProjectDetail() {
         startDate: draft.startDate || null,
         deadline: draft.deadline || null,
         status: draft.status as "lead",
-        progress: Math.max(0, Math.min(100, Math.round(Number(draft.progress) || 0))),
+        ...((todos.data ?? []).length === 0 ? { progress: Math.max(0, Math.min(100, Math.round(Number(draft.progress) || 0))) } : {}),
         description: draft.description || null,
         notes: draft.notes || null,
         serviceCategory: draft.serviceCategory || null,
@@ -404,7 +404,7 @@ export default function ProjectDetail() {
                 {PROJECT_STATUSES.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
               </Select>
             </Field>
-            <Field label="Progress %"><Input type="number" min="0" max="100" value={draft.progress} onChange={event => setDraft({ ...draft, progress: Number(event.target.value) })} /></Field>
+            <Field label="Progress %" hint={(todos.data ?? []).length > 0 ? "Driven by to-dos while they exist" : undefined}><Input type="number" min="0" max="100" value={draft.progress} disabled={(todos.data ?? []).length > 0} onChange={event => setDraft({ ...draft, progress: Number(event.target.value) })} /></Field>
             <Field label="Description" className="full"><Textarea value={draft.description} onChange={event => setDraft({ ...draft, description: event.target.value })} /></Field>
             <Field label="Internal notes" className="full"><Textarea value={draft.notes} onChange={event => setDraft({ ...draft, notes: event.target.value })} /></Field>
           </div>
