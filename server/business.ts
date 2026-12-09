@@ -301,41 +301,21 @@ function requireArea(access: Access, area: Area) {
 type Db = Awaited<ReturnType<typeof actor>>["db"];
 
 async function recomputeProjectProgress(db: Db, projectId: number, workspaceId: number) {
-  const rows = await db
-    .select({ done: projectTodos.done })
+  const [agg] = await db
+    .select({ total: sql<number>`COUNT(*)`, done: sql<number>`SUM(${projectTodos.done})` })
     .from(projectTodos)
     .where(and(eq(projectTodos.projectId, projectId), eq(projectTodos.workspaceId, workspaceId)));
-  if (rows.length === 0) {
+  const total = Number(agg?.total ?? 0);
+  if (total === 0) {
     // No to-dos left: reset delivery percent so manual entry can take over again.
     await db.update(projects).set({ progress: 0 }).where(eq(projects.id, projectId));
     return;
   }
-  const done = rows.filter(r => r.done).length;
-  const percent = Math.round((done / rows.length) * 100);
+  const done = Number(agg?.done ?? 0);
+  const percent = Math.round((done / total) * 100);
   await db.update(projects).set({ progress: percent }).where(eq(projects.id, projectId));
 }
 
-let projectTodosSchemaReady = false;
-
-/** Creates the project to-do table once per server instance. */
-export async function ensureProjectTodosSchema(db: Db) {
-  if (projectTodosSchemaReady) return;
-  await db.execute(sql.raw(`CREATE TABLE IF NOT EXISTS projectTodos (
-    id int AUTO_INCREMENT NOT NULL PRIMARY KEY,
-    projectId int NOT NULL,
-    workspaceId int NOT NULL,
-    title varchar(240) NOT NULL,
-    done boolean NOT NULL DEFAULT false,
-    position int NOT NULL DEFAULT 0,
-    createdBy int,
-    completedAt timestamp NULL,
-    createdAt timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    updatedAt timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-    KEY project_todos_project_idx (projectId),
-    KEY project_todos_workspace_idx (workspaceId)
-  )`));
-  projectTodosSchemaReady = true;
-}
 
 /** The revenue figure the owner reports for the company, separate from recorded payments. */
 export type CompanyRevenue = { amountMinor: number; currency: string; asOf: string | null; note: string | null };
@@ -1426,7 +1406,6 @@ export const businessRouter = router({
       .mutation(async ({ ctx, input }) => {
         const { db, workspace, role, userId, access } = await actor(ctx);
         requireArea(access, "projects");
-        await ensureProjectTodosSchema(db);
         const [existing] = await db
           .select()
           .from(projects)
@@ -1608,7 +1587,6 @@ export const businessRouter = router({
       .query(async ({ ctx, input }) => {
         const { db, workspace, access } = await actor(ctx);
         requireArea(access, "projects");
-        await ensureProjectTodosSchema(db);
         const [project] = await db
           .select({ id: projects.id })
           .from(projects)
@@ -1628,26 +1606,17 @@ export const businessRouter = router({
       .mutation(async ({ ctx, input }) => {
         const { db, workspace, userId, access } = await actor(ctx);
         requireArea(access, "projects");
-        await ensureProjectTodosSchema(db);
         const [project] = await db
           .select({ id: projects.id })
           .from(projects)
           .where(and(eq(projects.id, input.projectId), eq(projects.workspaceId, workspace.id)))
           .limit(1);
         if (!project) throw new TRPCError({ code: "NOT_FOUND", message: "Project not found" });
-        const [maxRow] = await db
-          .select({ maxPos: projectTodos.position })
-          .from(projectTodos)
-          .where(eq(projectTodos.projectId, input.projectId))
-          .orderBy(desc(projectTodos.position))
-          .limit(1);
-        const position = (maxRow?.maxPos ?? 0) + 1;
         const [inserted] = await db.insert(projectTodos).values({
           projectId: input.projectId,
           workspaceId: workspace.id,
           title: input.title,
           done: false,
-          position,
           createdBy: userId,
         });
         const id = Number(inserted.insertId);
@@ -1660,7 +1629,6 @@ export const businessRouter = router({
       .mutation(async ({ ctx, input }) => {
         const { db, workspace, userId, access } = await actor(ctx);
         requireArea(access, "projects");
-        await ensureProjectTodosSchema(db);
         const [todo] = await db
           .select()
           .from(projectTodos)
@@ -1680,7 +1648,6 @@ export const businessRouter = router({
       .mutation(async ({ ctx, input }) => {
         const { db, workspace, access } = await actor(ctx);
         requireArea(access, "projects");
-        await ensureProjectTodosSchema(db);
         const [todo] = await db
           .select()
           .from(projectTodos)
