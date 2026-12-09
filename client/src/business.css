@@ -1324,3 +1324,34 @@
     overflow-y: auto;
   }
 }
+
+/* ---------------- public site admin history ---------------- */
+.bx-stats.five { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+.bx-stats.five .bx-stat-value { font-size: 20px; }
+
+.bx-site-status {
+  display: flex; align-items: center; gap: 14px; flex-wrap: wrap;
+  padding: 10px 12px; border: 1px solid var(--bx-line); border-radius: 9px;
+  background: var(--bx-panel-2); margin-bottom: 12px;
+}
+.bx-site-status-item { display: inline-flex; align-items: center; gap: 7px; font-size: 12px; color: var(--bx-ink-2); }
+.bx-site-status-dot { width: 8px; height: 8px; border-radius: 50%; flex: 0 0 auto; }
+.bx-site-status-dot.ok { background: var(--bx-green); box-shadow: 0 0 0 3px var(--bx-green-soft); }
+.bx-site-status-dot.bad { background: var(--bx-red); box-shadow: 0 0 0 3px var(--bx-red-soft); }
+.bx-site-status-dot.warn { background: var(--bx-amber); box-shadow: 0 0 0 3px var(--bx-amber-soft); }
+.bx-site-status .bx-btn { margin-left: auto; }
+
+.bx-site-section { margin-top: 14px; }
+.bx-site-section-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin: 0 0 8px; }
+.bx-site-section-head h3 { margin: 0; font-size: 12px; font-weight: 600; letter-spacing: -0.1px; color: var(--bx-ink); }
+.bx-site-section-head span { color: var(--bx-faint); font-size: 11px; }
+
+.bx-site-countries { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 12px; }
+.bx-site-country { display: inline-flex; align-items: center; gap: 6px; padding: 4px 9px; border: 1px solid var(--bx-line); border-radius: 999px; background: var(--bx-panel); font-size: 11.5px; color: var(--bx-ink-2); }
+.bx-site-country b { color: var(--bx-ink); font-variant-numeric: tabular-nums; }
+
+.bx-site-kicker { color: var(--bx-faint); font-size: 9.5px; font-weight: 700; letter-spacing: 1px; text-transform: uppercase; }
+
+@media (max-width: 1180px) { .bx-stats.five { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (max-width: 980px) { .bx-stats.five { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 640px) { .bx-stats.five { grid-template-columns: minmax(0, 1fr); } }

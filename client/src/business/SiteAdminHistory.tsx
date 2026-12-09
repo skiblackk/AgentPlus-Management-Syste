@@ -13,11 +13,8 @@ const kindLabels: Record<string, string> = {
   notification: "Notification",
 };
 
-/**
- * The public site's own admin history: visitors, orders, inquiries, subscribers and notifications,
- * copied into this workspace with the country the site recorded for each one.
- * One shared card, so the website page and the control room show the same records.
- */
+const kindOrder = ["visitor", "order", "inquiry", "subscriber", "notification"] as const;
+
 export function SiteAdminHistory({ limit = 12, title }: { limit?: number; title?: string }) {
   const utils = trpc.useUtils();
   const history = trpc.site.history.useQuery(undefined, { retry: 0 });
@@ -33,7 +30,6 @@ export function SiteAdminHistory({ limit = 12, title }: { limit?: number; title?
     void utils.business.admin.overview.invalidate();
   };
 
-  /** Turns a failed connect into one plain sentence that names the cause. */
   const failureText = (message: string): string => {
     const site = status.data;
     if (site && !site.reachable) {
@@ -68,8 +64,9 @@ export function SiteAdminHistory({ limit = 12, title }: { limit?: number; title?
       onSuccess(`${result.imported} record${result.imported === 1 ? "" : "s"} copied from agentsplus.online.`);
     },
     onError: error => {
-      setFailure(failureText(error.message));
-      toast.error(failureText(error.message));
+      const text = failureText(error.message);
+      setFailure(text);
+      toast.error(text);
     },
   });
   const disconnect = trpc.site.disconnect.useMutation({
@@ -91,32 +88,31 @@ export function SiteAdminHistory({ limit = 12, title }: { limit?: number; title?
   const data = history.data;
   const rows = data.rows.slice(0, limit);
   const site = status.data;
+  const totalRecords = data.rows.length;
 
-  const check = (
-    <div className="bx-bridge-counts" style={{ marginBottom: 10 }}>
+  const statusStrip = (
+    <div className="bx-site-status">
       {status.isLoading ? (
         <span className="bx-muted">Checking {data.siteUrl}…</span>
       ) : site ? (
         <>
-          <span className="bx-bridge-count" style={{ color: site.reachable ? "#15803d" : "#b91c1c" }}>
-            {site.reachable ? <CheckCircle2 size={12} /> : <AlertTriangle size={12} />} Site answers:{" "}
-            <b>{site.reachable ? "yes" : "no"}</b>
+          <span className="bx-site-status-item">
+            <span className={`bx-site-status-dot ${site.reachable ? "ok" : "bad"}`} />
+            Site answers: <b>{site.reachable ? "yes" : "no"}</b>
           </span>
-          <span className="bx-bridge-count" style={{ color: site.adminPassword ? "#15803d" : "#b45309" }}>
-            {site.adminPassword ? <CheckCircle2 size={12} /> : <AlertTriangle size={12} />} Admin password set:{" "}
-            <b>{site.adminPassword ? "yes" : site.reachable ? "no" : "unknown"}</b>
+          <span className="bx-site-status-item">
+            <span className={`bx-site-status-dot ${site.adminPassword ? "ok" : site.reachable ? "warn" : "bad"}`} />
+            Admin password: <b>{site.adminPassword ? "yes" : site.reachable ? "no" : "unknown"}</b>
           </span>
           <Button size="sm" variant="ghost" icon={<RefreshCw size={12} />} loading={status.isFetching} onClick={() => void status.refetch()}>
             Check again
           </Button>
         </>
       ) : (
-        <span
-          className="bx-bridge-count"
-          style={{ color: "#b91c1c" }}
-          title={status.error?.message ?? undefined}
-        >
-          <AlertTriangle size={12} /> Site check failed
+        <span className="bx-site-status-item">
+          <span className="bx-site-status-dot bad" />
+          Site check failed
+          {status.error?.message ? <span className="bx-muted">· {status.error.message}</span> : null}
         </span>
       )}
     </div>
@@ -124,11 +120,11 @@ export function SiteAdminHistory({ limit = 12, title }: { limit?: number; title?
 
   return (
     <Card
-      title={title ?? "Site admin history (agentsplus.online)"}
+      title={title ?? "Public site admin history"}
       subtitle={
         data.connected
-          ? `${data.rows.length} records copied from the public site · last sync ${relativeTime(data.lastSyncAt) || "not yet"}`
-          : "Sign in once with the password you use at agentsplus.online/agentplus.admin"
+          ? `${totalRecords} records copied from agentsplus.online · last sync ${relativeTime(data.lastSyncAt) || "not yet"}`
+          : "Connect once with the password you use at agentsplus.online/agentplus.admin"
       }
       actions={
         data.connected ? (
@@ -150,68 +146,91 @@ export function SiteAdminHistory({ limit = 12, title }: { limit?: number; title?
         ) : undefined
       }
     >
-      {check}
+      {statusStrip}
       {failure && (
-        <p className="bx-hint" style={{ color: "#b91c1c", marginBottom: 8 }}>
+        <p className="bx-hint" style={{ color: "var(--bx-red)" }}>
           Connect failed: {failure}
         </p>
       )}
       {data.connected ? (
         <>
-          <div className="bx-bridge-counts" style={{ marginBottom: 10 }}>
-            {Object.entries(data.counts).map(([kind, count]) => (
-              <span key={kind} className="bx-bridge-count">
-                <Globe2 size={12} /> {kindLabels[kind] ?? kind} <b>{count}</b>
-              </span>
+          <div className="bx-stats five" style={{ marginBottom: 14 }}>
+            {kindOrder.map(kind => (
+              <article key={kind} className="bx-stat">
+                {kind === "visitor" && <span className="bx-stat-accent green" />}
+                <div className="bx-stat-label">
+                  <Globe2 size={13} /> {kindLabels[kind]}
+                </div>
+                <div className="bx-stat-value">{data.counts[kind] ?? 0}</div>
+                <div className="bx-stat-note">{kind === "visitor" ? "Public site visits" : `${kindLabels[kind]} records`}</div>
+              </article>
             ))}
-            {data.countries.length > 0 &&
-              data.countries.slice(0, 6).map(row => (
-                <span key={row.country} className="bx-bridge-count">
-                  {countryLabel(row.country)} <b>{row.count}</b>
-                </span>
-              ))}
-            {data.rows.length === 0 && <span className="bx-muted">No records yet. Press Sync now.</span>}
           </div>
+
+          {data.countries.length > 0 && (
+            <div className="bx-site-section">
+              <div className="bx-site-section-head">
+                <h3>Where visits came from</h3>
+                <span>{data.countries.length} countries</span>
+              </div>
+              <div className="bx-site-countries">
+                {data.countries.map(row => (
+                  <span key={row.country} className="bx-site-country">
+                    {countryLabel(row.country)} <b>{row.count}</b>
+                  </span>
+                ))}
+              </div>
+            </div>
+          )}
+
           {data.lastError && (
-            <p className="bx-hint" style={{ color: "var(--bx-amber, #b45309)", marginBottom: 8 }}>
+            <p className="bx-hint" style={{ color: "var(--bx-amber)", marginBottom: 8 }}>
               Last error: {data.lastError}
             </p>
           )}
+
           {rows.length > 0 ? (
-            <div className="bx-table-wrap">
-              <table className="bx-table">
-                <thead>
-                  <tr>
-                    <th>Kind</th>
-                    <th>Record</th>
-                    <th>Country</th>
-                    <th>Status</th>
-                    <th>When</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {rows.map(row => (
-                    <tr key={`${row.kind}-${row.id}`}>
-                      <td>{kindLabels[row.kind] ?? row.kind}</td>
-                      <td>
-                        <div className="bx-row-title">
-                          <b>{row.title}</b>
-                          <small>{row.detail || "—"}</small>
-                        </div>
-                      </td>
-                      <td>{row.country ? countryLabel(row.country) : <span className="bx-muted">Unknown</span>}</td>
-                      <td>{row.status || "—"}</td>
-                      <td>{relativeTime(row.occurredAt)}</td>
+            <div className="bx-site-section">
+              <div className="bx-site-section-head">
+                <h3>Recent records</h3>
+                <span>Showing {rows.length} of {totalRecords}</span>
+              </div>
+              <div className="bx-table-wrap">
+                <table className="bx-table">
+                  <thead>
+                    <tr>
+                      <th>Kind</th>
+                      <th>Record</th>
+                      <th>Country</th>
+                      <th>Status</th>
+                      <th>When</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody>
+                    {rows.map(row => (
+                      <tr key={`${row.kind}-${row.id}`}>
+                        <td>{kindLabels[row.kind] ?? row.kind}</td>
+                        <td>
+                          <div className="bx-row-title">
+                            <b>{row.title}</b>
+                            <small>{row.detail || "—"}</small>
+                          </div>
+                        </td>
+                        <td>{row.country ? countryLabel(row.country) : <span className="bx-muted">Unknown</span>}</td>
+                        <td>{row.status || "—"}</td>
+                        <td>{relativeTime(row.occurredAt)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             </div>
           ) : (
             <p className="bx-muted" style={{ fontSize: 12 }}>
               The site session is saved, but the site returned no admin records. Press Sync now to try again.
             </p>
           )}
+
           <p className="bx-hint" style={{ marginTop: 10 }}>
             Copied from the public site's admin area.{" "}
             <a className="bx-link" href={`${data.siteUrl}/agentplus.admin`} target="_blank" rel="noreferrer">

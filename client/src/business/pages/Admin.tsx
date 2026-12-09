@@ -185,7 +185,7 @@ export default function ControlRoom() {
 
       <Card
         title="Website activity"
-        subtitle={`${data.website.total} public-site events · ${data.website.visitors} visitors · linked to the visitors' countries`}
+        subtitle={`${data.website.total} public-site events mirrored · countries linked to each visit`}
         flush
       >
         <div style={{ padding: "6px 18px 12px" }}>
