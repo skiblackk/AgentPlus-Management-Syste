@@ -285,6 +285,24 @@ export const projectMembers = mysqlTable("projectMembers", {
   userIndex: index("project_members_user_idx").on(table.userId),
 }));
 
+export const projectTodos = mysqlTable("projectTodos", {
+  id: int("id").autoincrement().primaryKey(),
+  projectId: int("projectId").notNull(),
+  workspaceId: int("workspaceId").notNull(),
+  title: varchar("title", { length: 240 }).notNull(),
+  done: boolean("done").notNull().default(false),
+  position: int("position").notNull().default(0),
+  createdBy: int("createdBy"),
+  completedAt: timestamp("completedAt"),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+}, table => ({
+  projectIndex: index("project_todos_project_idx").on(table.projectId),
+  workspaceIndex: index("project_todos_workspace_idx").on(table.workspaceId),
+}));
+
+export type ProjectTodo = typeof projectTodos.$inferSelect;
+
 export const TRANSACTION_KINDS = ["income", "expense"] as const;
 export const TRANSACTION_STATUSES = ["received", "pending", "refunded", "cancelled"] as const;
 export const EXPENSE_CATEGORIES = [

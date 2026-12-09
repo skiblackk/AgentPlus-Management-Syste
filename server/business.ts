@@ -1,5 +1,5 @@
 import { TRPCError } from "@trpc/server";
-import { and, asc, desc, eq, gte, inArray, isNull, like, lte, or } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, isNull, like, lte, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import {
   EXPENSE_CATEGORIES,
@@ -12,6 +12,7 @@ import {
   documentItems,
   documents,
   projectMembers,
+  projectTodos,
   projects,
   pushSubscriptions,
   services,
@@ -298,6 +299,39 @@ function requireArea(access: Access, area: Area) {
 }
 
 type Db = Awaited<ReturnType<typeof actor>>["db"];
+
+async function recomputeProjectProgress(db: Db, projectId: number, workspaceId: number) {
+  const rows = await db
+    .select({ done: projectTodos.done })
+    .from(projectTodos)
+    .where(and(eq(projectTodos.projectId, projectId), eq(projectTodos.workspaceId, workspaceId)));
+  if (rows.length === 0) return;
+  const done = rows.filter(r => r.done).length;
+  const percent = Math.round((done / rows.length) * 100);
+  await db.update(projects).set({ progress: percent }).where(eq(projects.id, projectId));
+}
+
+let projectTodosSchemaReady = false;
+
+/** Creates the project to-do table once per server instance. */
+export async function ensureProjectTodosSchema(db: Db) {
+  if (projectTodosSchemaReady) return;
+  await db.execute(sql.raw(`CREATE TABLE IF NOT EXISTS projectTodos (
+    id int AUTO_INCREMENT NOT NULL PRIMARY KEY,
+    projectId int NOT NULL,
+    workspaceId int NOT NULL,
+    title varchar(240) NOT NULL,
+    done boolean NOT NULL DEFAULT false,
+    position int NOT NULL DEFAULT 0,
+    createdBy int,
+    completedAt timestamp NULL,
+    createdAt timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updatedAt timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    KEY project_todos_project_idx (projectId),
+    KEY project_todos_workspace_idx (workspaceId)
+  )`));
+  projectTodosSchemaReady = true;
+}
 
 /** The revenue figure the owner reports for the company, separate from recorded payments. */
 export type CompanyRevenue = { amountMinor: number; currency: string; asOf: string | null; note: string | null };
@@ -1551,6 +1585,98 @@ export const businessRouter = router({
         await db
           .delete(projectMembers)
           .where(and(eq(projectMembers.projectId, input.projectId), eq(projectMembers.userId, input.userId)));
+        return { ok: true };
+      }),
+  }),
+
+  /* ---------------- project to-dos ---------------- */
+  projectTodos: router({
+    list: protectedProcedure
+      .input(z.object({ projectId: intId }))
+      .query(async ({ ctx, input }) => {
+        const { db, workspace, access } = await actor(ctx);
+        requireArea(access, "projects");
+        await ensureProjectTodosSchema(db);
+        const [project] = await db
+          .select({ id: projects.id })
+          .from(projects)
+          .where(and(eq(projects.id, input.projectId), eq(projects.workspaceId, workspace.id)))
+          .limit(1);
+        if (!project) throw new TRPCError({ code: "NOT_FOUND", message: "Project not found" });
+        const rows = await db
+          .select()
+          .from(projectTodos)
+          .where(and(eq(projectTodos.projectId, input.projectId), eq(projectTodos.workspaceId, workspace.id)))
+          .orderBy(asc(projectTodos.position), asc(projectTodos.id));
+        return rows;
+      }),
+
+    create: protectedProcedure
+      .input(z.object({ projectId: intId, title: z.string().trim().min(1).max(240) }))
+      .mutation(async ({ ctx, input }) => {
+        const { db, workspace, userId, access } = await actor(ctx);
+        requireArea(access, "projects");
+        await ensureProjectTodosSchema(db);
+        const [project] = await db
+          .select({ id: projects.id })
+          .from(projects)
+          .where(and(eq(projects.id, input.projectId), eq(projects.workspaceId, workspace.id)))
+          .limit(1);
+        if (!project) throw new TRPCError({ code: "NOT_FOUND", message: "Project not found" });
+        const [maxRow] = await db
+          .select({ maxPos: projectTodos.position })
+          .from(projectTodos)
+          .where(eq(projectTodos.projectId, input.projectId))
+          .orderBy(desc(projectTodos.position))
+          .limit(1);
+        const position = (maxRow?.maxPos ?? 0) + 1;
+        const [inserted] = await db.insert(projectTodos).values({
+          projectId: input.projectId,
+          workspaceId: workspace.id,
+          title: input.title,
+          done: false,
+          position,
+          createdBy: userId,
+        });
+        const id = Number(inserted.insertId);
+        await recomputeProjectProgress(db, input.projectId, workspace.id);
+        return { id };
+      }),
+
+    toggle: protectedProcedure
+      .input(z.object({ id: intId, done: z.boolean() }))
+      .mutation(async ({ ctx, input }) => {
+        const { db, workspace, userId, access } = await actor(ctx);
+        requireArea(access, "projects");
+        await ensureProjectTodosSchema(db);
+        const [todo] = await db
+          .select()
+          .from(projectTodos)
+          .where(and(eq(projectTodos.id, input.id), eq(projectTodos.workspaceId, workspace.id)))
+          .limit(1);
+        if (!todo) throw new TRPCError({ code: "NOT_FOUND", message: "To-do not found" });
+        await db
+          .update(projectTodos)
+          .set({ done: input.done, completedAt: input.done ? new Date() : null })
+          .where(eq(projectTodos.id, input.id));
+        await recomputeProjectProgress(db, todo.projectId, workspace.id);
+        return { ok: true };
+      }),
+
+    delete: protectedProcedure
+      .input(z.object({ id: intId }))
+      .mutation(async ({ ctx, input }) => {
+        const { db, workspace, access } = await actor(ctx);
+        requireArea(access, "projects");
+        await ensureProjectTodosSchema(db);
+        const [todo] = await db
+          .select()
+          .from(projectTodos)
+          .where(and(eq(projectTodos.id, input.id), eq(projectTodos.workspaceId, workspace.id)))
+          .limit(1);
+        if (!todo) throw new TRPCError({ code: "NOT_FOUND", message: "To-do not found" });
+        await db.delete(projectTodos).where(eq(projectTodos.id, input.id));
+        await recomputeProjectProgress(db, todo.projectId, workspace.id);
         return { ok: true };
       }),
   }),

@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useLocation, useParams } from "wouter";
-import { ArrowLeft, CalendarClock, FileText, FolderKanban, Landmark, Pencil, Plus, UserPlus, Users, Wallet } from "lucide-react";
+import { ArrowLeft, CalendarClock, Check, FileText, FolderKanban, Landmark, Pencil, Plus, Trash2, UserPlus, Users, Wallet } from "lucide-react";
 import { toast } from "sonner";
 import { trpc } from "@/lib/trpc";
 import { PROJECT_STATUSES, money, projectStatusMeta, shortDate } from "../format";
@@ -56,6 +56,21 @@ export default function ProjectDetail() {
   });
   const unassign = trpc.business.projects.unassign.useMutation({
     onSuccess: async () => { toast.success("Assignment removed"); await invalidate(); },
+    onError: error => toast.error(error.message),
+  });
+
+  const [todoTitle, setTodoTitle] = useState("");
+  const todos = trpc.business.projectTodos.list.useQuery({ projectId }, { enabled: Number.isFinite(projectId) });
+  const createTodo = trpc.business.projectTodos.create.useMutation({
+    onSuccess: async () => { setTodoTitle(""); await invalidate(); await todos.refetch(); },
+    onError: error => toast.error(error.message),
+  });
+  const toggleTodo = trpc.business.projectTodos.toggle.useMutation({
+    onSuccess: async () => { await invalidate(); await todos.refetch(); },
+    onError: error => toast.error(error.message),
+  });
+  const deleteTodo = trpc.business.projectTodos.delete.useMutation({
+    onSuccess: async () => { await invalidate(); await todos.refetch(); },
     onError: error => toast.error(error.message),
   });
 
@@ -188,6 +203,72 @@ export default function ProjectDetail() {
               <Progress value={project.progress} />
               <b style={{ fontSize: 12 }}>{project.progress}%</b>
             </div>
+          </Card>
+
+          <Card title="To-dos" subtitle="Tick items off to set the delivery percent" actions={<span className="bx-muted" style={{ fontSize: 11 }}>{(todos.data ?? []).filter(t => t.done).length}/{(todos.data ?? []).length} done</span>}>
+            <div style={{ display: "flex", gap: 8, marginBottom: 10 }}>
+              <Input
+                value={todoTitle}
+                onChange={event => setTodoTitle(event.target.value)}
+                placeholder="Add a to-do…"
+                onKeyDown={event => {
+                  if (event.key === "Enter" && todoTitle.trim()) {
+                    event.preventDefault();
+                    createTodo.mutate({ projectId, title: todoTitle.trim() });
+                  }
+                }}
+              />
+              <Button
+                variant="primary"
+                icon={<Plus size={14} />}
+                disabled={!todoTitle.trim() || createTodo.isPending}
+                loading={createTodo.isPending}
+                onClick={() => { if (todoTitle.trim()) createTodo.mutate({ projectId, title: todoTitle.trim() }); }}
+              >
+                Add
+              </Button>
+            </div>
+            {(todos.data ?? []).length === 0 ? (
+              <p className="bx-muted" style={{ fontSize: 12 }}>No to-dos yet. Add the first step and tick it when done.</p>
+            ) : (
+              <ul style={{ listStyle: "none", padding: 0, margin: 0, display: "flex", flexDirection: "column", gap: 6 }}>
+                {(todos.data ?? []).map(todo => (
+                  <li key={todo.id} style={{ display: "flex", alignItems: "center", gap: 8, padding: "6px 8px", borderRadius: 6, border: "1px solid var(--bx-border, #e5e7eb)" }}>
+                    <button
+                      type="button"
+                      onClick={() => toggleTodo.mutate({ id: todo.id, done: !todo.done })}
+                      aria-label={todo.done ? "Mark not done" : "Mark done"}
+                      style={{
+                        width: 18,
+                        height: 18,
+                        borderRadius: 4,
+                        border: "1.5px solid var(--bx-border-strong, #9ca3af)",
+                        background: todo.done ? "var(--bx-green, #16a34a)" : "transparent",
+                        color: "#fff",
+                        display: "inline-flex",
+                        alignItems: "center",
+                        justifyContent: "center",
+                        cursor: "pointer",
+                        flexShrink: 0,
+                      }}
+                    >
+                      {todo.done && <Check size={12} />}
+                    </button>
+                    <span style={{ flex: 1, fontSize: 12.5, textDecoration: todo.done ? "line-through" : "none", color: todo.done ? "var(--bx-muted, #6b7280)" : "inherit" }}>
+                      {todo.title}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => deleteTodo.mutate({ id: todo.id })}
+                      aria-label="Delete to-do"
+                      style={{ background: "transparent", border: "none", cursor: "pointer", color: "var(--bx-faint, #9ca3af)", padding: 2 }}
+                    >
+                      <Trash2 size={13} />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
           </Card>
 
           {canSeeFinance && (
