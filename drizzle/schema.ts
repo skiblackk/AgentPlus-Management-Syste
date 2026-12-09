@@ -424,7 +424,7 @@ export const siteConnections = mysqlTable("siteConnections", {
   /** The site's admin token, sealed with SESSION_SECRET. The API never returns it. */
   token: text("token").notNull(),
   connectedBy: int("connectedBy"),
-  connectedAt: createdAt(),
+  connectedAt: timestamp("connectedAt").defaultNow().notNull(),
   lastSyncAt: timestamp("lastSyncAt"),
   lastError: varchar("lastError", { length: 400 }),
 });
