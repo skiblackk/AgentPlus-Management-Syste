@@ -1,5 +1,5 @@
 import { Activity, ExternalLink, Globe2, Headphones, ShieldCheck, ShoppingBag, UserPlus, Users } from "lucide-react";
->>>>>>> 4665f21 (Display Retell conversation leads)
+import { Link } from "wouter";
 import { trpc } from "@/lib/trpc";
 import { Card, Empty, Loading, PageHeader, StatusBadge } from "../ui";
 import { countryLabel } from "../format";
