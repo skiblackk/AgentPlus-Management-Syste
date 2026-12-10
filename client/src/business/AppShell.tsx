@@ -431,7 +431,7 @@ export default function AppShell({ children }: { children: ReactNode }) {
           <ChevronDown size={13} />
         </button>
 
-        <nav className="bx-nav">
+        <nav className="bx-nav" aria-label="Main navigation">
           {visibleNav.map(group => {
             const open = openGroups[group.label] ?? false;
             return (
@@ -451,7 +451,7 @@ export default function AppShell({ children }: { children: ReactNode }) {
                     {group.items.map(item => {
                       const active = location === item.href || location.startsWith(`${item.href}/`);
                       return (
-                        <Link key={item.href} href={item.href} className={cls("bx-nav-item", active && "active")}>
+                        <Link key={item.href} href={item.href} className={cls("bx-nav-item", active && "active")} aria-current={active ? "page" : undefined}>
                           {item.icon}
                           <span>{item.label}</span>
                           {item.href === "/messages" && unreadMessages > 0 && (
