@@ -12,6 +12,8 @@ import {
   documentItems,
   documents,
   projectMembers,
+  projectMonitorChecks,
+  projectMonitors,
   projectTodos,
   projects,
   pushSubscriptions,
@@ -773,13 +775,41 @@ export const businessRouter = router({
   dashboard: protectedProcedure.query(async ({ ctx }) => {
     const { db, workspace, role, access } = await actor(ctx);
     await ensureSiteSchema(db);
-    const [txs, docs, clientRows, projectRows, serviceRows, recent] = await Promise.all([
+    const [txs, docs, clientRows, projectRows, serviceRows, recent, monitorRows, checkRows, unreadRows] = await Promise.all([
       loadTransactions(db, workspace.id),
       loadDocuments(db, workspace.id),
       db.select().from(clients).where(eq(clients.workspaceId, workspace.id)),
       db.select().from(projects).where(eq(projects.workspaceId, workspace.id)),
       db.select().from(services).where(eq(services.workspaceId, workspace.id)),
       db.select().from(activities).where(eq(activities.workspaceId, workspace.id)).orderBy(desc(activities.id)).limit(12),
+      // Infrastructure: the monitor's own probes, newest first, capped so the dashboard stays cheap.
+      db
+        .select({ id: projectMonitors.id, name: projectMonitors.name, url: projectMonitors.url, active: projectMonitors.active })
+        .from(projectMonitors)
+        .where(eq(projectMonitors.workspaceId, workspace.id)),
+      db
+        .select({
+          monitorId: projectMonitorChecks.monitorId,
+          ok: projectMonitorChecks.ok,
+          latencyMs: projectMonitorChecks.latencyMs,
+          detail: projectMonitorChecks.detail,
+          checkedAt: projectMonitorChecks.checkedAt,
+        })
+        .from(projectMonitorChecks)
+        .where(eq(projectMonitorChecks.workspaceId, workspace.id))
+        .orderBy(desc(projectMonitorChecks.id))
+        .limit(200),
+      // Only the caller's own unread items, so the count matches the bell.
+      db
+        .select({ id: businessNotifications.id })
+        .from(businessNotifications)
+        .where(
+          and(
+            eq(businessNotifications.workspaceId, workspace.id),
+            isNull(businessNotifications.readAt),
+            or(isNull(businessNotifications.recipientUserId), eq(businessNotifications.recipientUserId, ctx.user!.id))
+          )
+        ),
     ]);
 
     const showFinance = has(access, "finance");
@@ -833,6 +863,150 @@ export const businessRouter = router({
 
     const outstanding = openInvoices(docs).filter(doc => doc.totalMinor - (paid.get(doc.id) ?? 0) > 0);
 
+    /* ---------------- infrastructure ---------------- */
+
+    const activeMonitors = monitorRows.filter(monitor => monitor.active);
+    const latestCheck = new Map<number, (typeof checkRows)[number]>();
+    for (const check of checkRows) {
+      if (!latestCheck.has(check.monitorId)) latestCheck.set(check.monitorId, check);
+    }
+    const monitorState = activeMonitors.map(monitor => ({ monitor, latest: latestCheck.get(monitor.id) ?? null }));
+    const up = monitorState.filter(row => row.latest?.ok).length;
+    const down = monitorState.filter(row => row.latest && !row.latest.ok).length;
+    const unknown = monitorState.length - up - down;
+    const latencies = monitorState
+      .map(row => row.latest)
+      .filter((row): row is NonNullable<typeof row> => Boolean(row?.ok))
+      .map(row => row.latencyMs);
+    const lastCheckedAt =
+      monitorState
+        .map(row => row.latest?.checkedAt)
+        .filter((value): value is Date => Boolean(value))
+        .sort((a, b) => b.getTime() - a.getTime())[0] ?? null;
+    const staleBefore = Date.now() - 24 * 60 * 60 * 1000;
+    const attention = monitorState
+      .filter(row => !row.latest || !row.latest.ok || new Date(row.latest.checkedAt).getTime() < staleBefore)
+      .map(row => ({
+        id: row.monitor.id,
+        name: row.monitor.name,
+        url: row.monitor.url,
+        down: Boolean(row.latest && !row.latest.ok),
+        reason: !row.latest
+          ? "Not checked yet"
+          : !row.latest.ok
+            ? `Unreachable · ${row.latest.detail || "no answer"}`
+            : "No check in the last 24 hours",
+        checkedAt: row.latest ? new Date(row.latest.checkedAt).toISOString() : null,
+      }));
+
+    /* ---------------- intelligence ---------------- */
+
+    const overdue = outstanding.filter(doc => doc.dueDate && String(doc.dueDate) < today());
+    const overdueByCurrency = new Map<string, number>();
+    for (const doc of overdue) {
+      const currency = currencyOf(doc.currency);
+      overdueByCurrency.set(currency, (overdueByCurrency.get(currency) ?? 0) + (doc.totalMinor - (paid.get(doc.id) ?? 0)));
+    }
+
+    const clientName = new Map(clientRows.map(client => [client.id, client.name]));
+    const outstandingByClient = new Map<string, { clientId: number; name: string; amountMinor: number; currency: string }>();
+    for (const doc of outstanding) {
+      const balance = doc.totalMinor - (paid.get(doc.id) ?? 0);
+      if (balance <= 0) continue;
+      const currency = currencyOf(doc.currency);
+      const key = `${doc.clientId}:${currency}`;
+      const current = outstandingByClient.get(key);
+      if (current) current.amountMinor += balance;
+      else
+        outstandingByClient.set(key, {
+          clientId: doc.clientId,
+          name: clientName.get(doc.clientId) ?? "Client",
+          amountMinor: balance,
+          currency,
+        });
+    }
+    const topOutstanding = [...outstandingByClient.values()].sort((a, b) => b.amountMinor - a.amountMinor).slice(0, 3);
+
+    const currentMonth = series[series.length - 1];
+    const previousMonth = series[series.length - 2];
+    const expenseChange =
+      currentMonth && previousMonth
+        ? {
+            currency,
+            currentMinor: currentMonth.expenses,
+            previousMinor: previousMonth.expenses,
+            percent:
+              previousMonth.expenses > 0
+                ? Math.round(((currentMonth.expenses - previousMonth.expenses) / previousMonth.expenses) * 100)
+                : null,
+          }
+        : null;
+
+    const soonLimit = new Date(`${today()}T00:00:00Z`);
+    soonLimit.setUTCDate(soonLimit.getUTCDate() + 14);
+    const soonIso = soonLimit.toISOString().slice(0, 10);
+    const dueSoon = projectRows
+      .filter(project => project.deadline && !doneStatuses.includes(project.status) && project.status !== "cancelled")
+      .filter(project => String(project.deadline) >= today() && String(project.deadline) <= soonIso)
+      .sort((a, b) => String(a.deadline).localeCompare(String(b.deadline)))
+      .slice(0, 4)
+      .map(project => ({
+        id: project.id,
+        name: project.name,
+        deadline: String(project.deadline),
+        days: Math.max(
+          0,
+          Math.round(
+            (new Date(`${project.deadline}T00:00:00Z`).getTime() - new Date(`${today()}T00:00:00Z`).getTime()) / 86_400_000
+          )
+        ),
+      }));
+
+    /* ---------------- alerts ---------------- */
+
+    const alerts: { id: string; severity: "critical" | "warning" | "info"; title: string; detail: string; link: string }[] = [];
+    for (const row of attention) {
+      alerts.push({
+        id: `monitor-${row.id}`,
+        severity: row.down ? "critical" : "warning",
+        title: `${row.name} needs attention`,
+        detail: row.reason,
+        link: "/monitor",
+      });
+    }
+    // Money alerts are only built for members who may see finance figures.
+    if (showFinance && overdue.length > 0) {
+      alerts.push({
+        id: "invoices-overdue",
+        severity: overdue.length >= 3 ? "critical" : "warning",
+        title: `${overdue.length} invoice${overdue.length === 1 ? "" : "s"} overdue`,
+        detail: [...overdueByCurrency.entries()]
+          .map(([code, amount]) => `${code} ${(amount / 100).toFixed(2)}`)
+          .join(" · "),
+        link: "/documents",
+      });
+    }
+    if (showFinance && expenseChange && expenseChange.percent !== null && expenseChange.percent >= 25 && expenseChange.currentMinor > 0) {
+      alerts.push({
+        id: "expenses-up",
+        severity: "warning",
+        title: `Spending is up ${expenseChange.percent}% this month`,
+        detail: `${expenseChange.currency} ${(expenseChange.currentMinor / 100).toFixed(2)} against ${(expenseChange.previousMinor / 100).toFixed(2)} last month`,
+        link: "/finance",
+      });
+    }
+    for (const project of dueSoon.filter(project => project.days <= 7)) {
+      alerts.push({
+        id: `due-${project.id}`,
+        severity: project.days <= 2 ? "warning" : "info",
+        title: `${project.name} is due ${project.days === 0 ? "today" : `in ${project.days} day${project.days === 1 ? "" : "s"}`}`,
+        detail: `Deadline ${project.deadline}`,
+        link: `/projects/${project.id}`,
+      });
+    }
+    const severityRank = { critical: 0, warning: 1, info: 2 } as const;
+    alerts.sort((a, b) => severityRank[a.severity] - severityRank[b.severity]);
+
     return {
       finance: showFinance
         ? {
@@ -860,7 +1034,36 @@ export const businessRouter = router({
         deadlines,
       },
       companyRevenue: showFinance ? await readCompanyRevenue(db, workspace.id) : null,
-      activity: recent,
+      // Invoice and payment amounts stay out of the feed for members without finance access.
+      activity: showFinance ? recent : recent.map(row => ({ ...row, amountMinor: null })),
+      infrastructure: {
+        tracked: monitorRows.length,
+        active: activeMonitors.length,
+        up,
+        down,
+        unknown,
+        avgLatencyMs: latencies.length
+          ? Math.round(latencies.reduce((total, value) => total + value, 0) / latencies.length)
+          : null,
+        lastCheckedAt: lastCheckedAt ? lastCheckedAt.toISOString() : null,
+        attention,
+        // The Vercel connection is not configured, so these stay unavailable rather than invented.
+        cpuAvailable: false,
+        deploymentsAvailable: false,
+      },
+      insights: {
+        overdueInvoices: showFinance
+          ? {
+              count: overdue.length,
+              byCurrency: [...overdueByCurrency.entries()].map(([code, amountMinor]) => ({ currency: code, amountMinor })),
+            }
+          : { count: 0, byCurrency: [] },
+        topOutstanding: showFinance ? topOutstanding : [],
+        expenseChange: showFinance ? expenseChange : null,
+        dueSoon,
+        unreadNotifications: unreadRows.length,
+      },
+      alerts,
       hasData: {
         clients: clientRows.length > 0,
         transactions: txs.length > 0,
