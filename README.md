@@ -32,6 +32,7 @@ Set these in `.env` locally and in the hosting provider's environment for a depl
 | `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` / `VAPID_SUBJECT` | Web-push keys for notifications that reach a phone or laptop while AgentPlus is closed. Push is skipped when they are unset. |
 | `GROQ_API_KEY` | Simplest way to switch on AI text: the AI news desk explanations and the research summariser. Optional `GROQ_MODEL` (default `openai/gpt-oss-120b`, which Groq retires per account, so set it if the default is unavailable) and `GROQ_BASE_URL`. |
 | `OPENAI_API_KEY` | Any OpenAI-compatible endpoint instead of Groq: set `OPENAI_BASE_URL` (default `https://api.openai.com/v1`, and it must include the version path) and `OPENAI_MODEL` (default `gpt-4o-mini`). |
+| `VERCEL_TOKEN` | Vercel access token for the project monitor's deployment status. Server-only, never use a `VITE_` prefix. Optional `VERCEL_TEAM_ID` when the token belongs to a full account that must target a team. Without it the monitor says "Not connected". |
 | `BKM_BRIDGE_KEY` | BKM bridge key (`bkm_brg_…`) for the partner link to BKM. Lets AgentPlus read BKM's ranked diagnostics. Optional `BKM_BASE_URL` (default `https://bkm-ug2g.vercel.app`). |
 | `MANUS_API_URL` / `MANUS_API_KEY` | The Manus platform, used for text generation when neither key above is set, and for Manus-hosted storage, maps, image or voice calls. The deterministic assistant does not need any of these. |
 

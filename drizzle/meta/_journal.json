@@ -99,6 +99,13 @@
       "when": 1795948000000,
       "tag": "0013_push_subscriptions",
       "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "5",
+      "when": 1795959000000,
+      "tag": "0024_vercel_connections",
+      "breakpoints": true
     }
   ]
 }

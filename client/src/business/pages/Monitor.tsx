@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { Link } from "wouter";
 import { Activity, AlertTriangle, CheckCircle2, Clock3, ExternalLink, Link2, Pencil, Plus, RefreshCw, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { trpc } from "@/lib/trpc";
@@ -295,12 +296,14 @@ export default function Monitor() {
                       <td>
                         <div className="bx-row-title">
                           <b>
-                            <a href={monitor.url} target="_blank" rel="noreferrer" className="bx-mon-link">
-                              {monitor.name} <ExternalLink size={11} />
-                            </a>
+                            <Link href={`/monitor/${monitor.id}`} className="bx-mon-link">
+                              {monitor.name}
+                            </Link>
                           </b>
                           <small>
-                            {host}
+                            <a href={monitor.url} target="_blank" rel="noreferrer" className="bx-mon-link">
+                              {host} <ExternalLink size={10} />
+                            </a>
                             {monitor.repo ? ` · ${monitor.repo}` : ""}
                             {monitor.environment !== "production" ? ` · ${monitor.environment}` : ""}
                           </small>

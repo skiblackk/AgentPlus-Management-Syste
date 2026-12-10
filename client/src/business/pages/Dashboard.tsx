@@ -338,9 +338,33 @@ export default function Dashboard() {
                 </div>
               )}
 
-              <p className="bx-hint">
-                <WifiOff size={12} /> CPU, deployments and function errors need the Vercel connection. Not connected yet.
-              </p>
+              {infrastructure.deployments.length > 0 ? (
+                <div style={{ marginTop: 10 }}>
+                  {infrastructure.deployments.slice(0, 3).map(row => (
+                    <div className="bx-deadline" key={row.monitorId}>
+                      <Activity
+                        size={14}
+                        style={{ color: row.state === "ERROR" ? "var(--bx-red)" : "var(--bx-green)" }}
+                      />
+                      <div>
+                        <b>{row.name} · {row.state}</b>
+                        <small>
+                          {row.commit ? `${row.commit} · ` : ""}
+                          read {relativeTime(row.capturedAt)}
+                        </small>
+                      </div>
+                      <Link href={`/monitor/${row.monitorId}`} className="bx-btn bx-btn-ghost bx-btn-sm">
+                        Open
+                      </Link>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <p className="bx-hint">
+                  <WifiOff size={12} /> <Link href="/integrations">Connect Vercel</Link> to show deployment status here. CPU and
+                  function errors are not on Vercel's public API.
+                </p>
+              )}
             </>
           )}
         </Card>

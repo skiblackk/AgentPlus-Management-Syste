@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
-import { useLocation } from "wouter";
-import { ArrowUpRight, CheckCircle2, Clock3, Cloud, FileText, HardDrive, Loader2, LockKeyhole, RefreshCw, ShieldCheck, Unplug } from "lucide-react";
+import { Link, useLocation } from "wouter";
+import { ArrowUpRight, CheckCircle2, Clock3, Cloud, FileText, HardDrive, Loader2, LockKeyhole, RefreshCw, ShieldCheck, Unplug, WifiOff } from "lucide-react";
 import { toast } from "sonner";
 import { trpc } from "@/lib/trpc";
-import { Card, Empty, Loading, PageHeader } from "../ui";
+import { relativeTime } from "../format";
+import { Badge, Card, Empty, Loading, PageHeader } from "../ui";
 
 type GoogleStatus = { configured: boolean; connected: boolean; accountEmail: string | null; connectedAt: string | null; readyToConnect: boolean };
 type GoogleOverview = { events: Array<{ id?: string; summary?: string; start?: { dateTime?: string; date?: string }; htmlLink?: string }>; files: Array<{ id?: string; name?: string; mimeType?: string; modifiedTime?: string; webViewLink?: string }> };
@@ -18,6 +19,7 @@ export default function Integrations() {
   const [syncing, setSyncing] = useState(false);
   const [disconnecting, setDisconnecting] = useState(false);
   const canManage = Boolean(session.data?.permissions.team);
+  const infra = trpc.infra.status.useQuery(undefined, { enabled: Boolean(session.data?.permissions.monitor) });
 
   const load = async () => {
     setLoading(true);
@@ -84,10 +86,48 @@ export default function Integrations() {
           {!status?.connected ? <Empty icon={<Cloud size={18} />} title="Your data stays yours" description="Connect an admin-authorized Google account to preview meetings and Drive updates here." /> : syncing || !overview ? <Loading label="Fetching Calendar and Drive" /> : <div className="bx-google-overview"><div><div className="bx-google-list-head"><span><Clock3 size={14} /> UPCOMING CALENDAR</span><small>14 DAYS</small></div>{overview.events.length ? overview.events.map(event => <a className="bx-google-row" key={event.id} href={event.htmlLink || "https://calendar.google.com"} target="_blank" rel="noreferrer"><span className="bx-google-row-icon"><Clock3 size={14} /></span><span><b>{event.summary || "Untitled event"}</b><small>{dateLabel(event.start?.dateTime || event.start?.date)}</small></span><ArrowUpRight size={13} /></a>) : <p className="bx-google-empty">No upcoming events found.</p>}</div><div><div className="bx-google-list-head"><span><FileText size={14} /> RECENT DRIVE FILES</span><small>LAST UPDATED</small></div>{overview.files.length ? overview.files.map(file => <a className="bx-google-row" key={file.id} href={file.webViewLink || "https://drive.google.com"} target="_blank" rel="noreferrer"><span className="bx-google-row-icon drive"><HardDrive size={14} /></span><span><b>{file.name || "Untitled file"}</b><small>{file.modifiedTime ? dateLabel(file.modifiedTime) : "Recently edited"}</small></span><ArrowUpRight size={13} /></a>) : <p className="bx-google-empty">No Drive files found.</p>}</div></div>}
         </Card>
       </div>
+      {session.data?.permissions.monitor && (
+        <>
+          <div className="bx-integration-section-head next"><div><span className="bx-eyebrow">INFRASTRUCTURE</span><h2>Deployments</h2></div><span className="bx-integration-count">{infra.data?.configured ? "CONNECTED" : "NOT CONNECTED"}</span></div>
+          <Card>
+            <div style={{ display: "flex", gap: 14, alignItems: "flex-start", flexWrap: "wrap" }}>
+              <span className="bx-roadmap-icon vercel">▲</span>
+              <div style={{ flex: "1 1 300px" }}>
+                <b>Vercel</b>
+                <p className="bx-muted" style={{ fontSize: 12.5, margin: "4px 0 9px" }}>
+                  Deployment status for the projects in your monitor. The token stays on the server and is never sent to the browser.
+                </p>
+                {infra.isLoading ? (
+                  <Loading label="Reading the Vercel connection" />
+                ) : infra.data ? (
+                  <div style={{ display: "flex", gap: 7, flexWrap: "wrap" }}>
+                    <Badge tone={infra.data.configured ? "green" : "slate"}>{infra.data.configured ? "Token set" : "No token"}</Badge>
+                    <Badge tone="blue">{infra.data.linked} of {infra.data.monitors} projects linked</Badge>
+                    {infra.data.lastCapturedAt && <Badge tone="slate">Last read {relativeTime(infra.data.lastCapturedAt)}</Badge>}
+                  </div>
+                ) : (
+                  <p className="bx-muted" style={{ fontSize: 12 }}>{infra.error?.message ?? "The connection state could not be read."}</p>
+                )}
+                <p className="bx-hint" style={{ marginTop: 9 }}>
+                  <WifiOff size={12} /> {infra.data?.usageNote ?? "CPU and invocation counts need a Vercel plan that exposes metrics."}
+                </p>
+                {!infra.data?.configured && (
+                  <p className="bx-hint">
+                    <LockKeyhole size={12} /> Add <code>VERCEL_TOKEN</code> (and <code>VERCEL_TEAM_ID</code> if the token spans teams) in
+                    Vercel → Settings → Environment Variables, then link each project from the monitor.
+                  </p>
+                )}
+              </div>
+              <Link href="/monitor" className="bx-btn bx-btn-outline bx-btn-sm">
+                Open monitor <ArrowUpRight size={13} />
+              </Link>
+            </div>
+          </Card>
+        </>
+      )}
       <div className="bx-integration-section-head next"><div><span className="bx-eyebrow">ON THE ROADMAP</span><h2>More of your stack, next</h2></div><span className="bx-integration-count">NOT CONNECTED</span></div>
       <div className="bx-integration-roadmap">
         <article><span className="bx-roadmap-icon github">GH</span><div><b>GitHub</b><p>Repository activity, pull requests, release context.</p></div><span className="bx-roadmap-tag">PLANNED</span></article>
-        <article><span className="bx-roadmap-icon vercel">▲</span><div><b>Vercel</b><p>Deployment health and preview links on project records.</p></div><span className="bx-roadmap-tag">PLANNED</span></article>
         <article><span className="bx-roadmap-icon slack">#</span><div><b>Slack</b><p>Delivery updates and team alerts in the right channel.</p></div><span className="bx-roadmap-tag">PLANNED</span></article>
         <article><span className="bx-roadmap-icon mpesa">M</span><div><b>M-Pesa</b><p>Payment status visibility for the Kenyan workflow.</p></div><span className="bx-roadmap-tag">PLANNED</span></article>
       </div>

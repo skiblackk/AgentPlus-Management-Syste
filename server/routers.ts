@@ -9,6 +9,7 @@ import { researchRouter } from "./research";
 import { newsRouter } from "./news";
 import { messagesRouter } from "./messages";
 import { monitorRouter } from "./monitor";
+import { infraRouter } from "./infra";
 import { bkmRouter } from "./bkmBridge";
 import { departmentsRouter } from "./departments";
 import { employeesRouter } from "./employees";
@@ -35,6 +36,7 @@ export const appRouter = router({
   news: newsRouter,
   messages: messagesRouter,
   monitor: monitorRouter,
+  infra: infraRouter,
   bkm: bkmRouter,
   departments: departmentsRouter,
   employees: employeesRouter,

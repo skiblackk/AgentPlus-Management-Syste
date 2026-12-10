@@ -741,6 +741,49 @@ export const projectMonitorChecks = mysqlTable("projectMonitorChecks", {
 export type ProjectMonitor = typeof projectMonitors.$inferSelect;
 export type ProjectMonitorCheck = typeof projectMonitorChecks.$inferSelect;
 
+/**
+ * Which Vercel project a monitored site is built from. One row per monitor, written only
+ * when an owner or admin connects it. The access token is never stored here: it lives in
+ * the server environment as `VERCEL_TOKEN`, so it can be revoked without touching the data.
+ */
+export const projectVercelLinks = mysqlTable("projectVercelLinks", {
+  id: int("id").autoincrement().primaryKey(),
+  workspaceId: int("workspaceId").notNull(),
+  monitorId: int("monitorId").notNull(),
+  /** Vercel project id (`prj_…`) or its exact name; the API resolves both. */
+  projectId: varchar("projectId", { length: 120 }).notNull(),
+  connectedBy: int("connectedBy"),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+}, table => ({
+  monitorUnique: uniqueIndex("project_vercel_links_monitor_uq").on(table.workspaceId, table.monitorId),
+}));
+
+/**
+ * The newest Vercel answer for one monitor, cached so a page view never calls Vercel.
+ * Only the freshest `SNAPSHOT_HISTORY` rows per monitor are kept.
+ */
+export const projectInfraSnapshots = mysqlTable("projectInfraSnapshots", {
+  id: int("id").autoincrement().primaryKey(),
+  workspaceId: int("workspaceId").notNull(),
+  monitorId: int("monitorId").notNull(),
+  capturedAt: timestamp("capturedAt").defaultNow().notNull(),
+  ok: boolean("ok").notNull().default(false),
+  /** State of the newest deployment, e.g. READY, BUILDING, ERROR. */
+  deploymentState: varchar("deploymentState", { length: 24 }).notNull().default(""),
+  deploymentUrl: varchar("deploymentUrl", { length: 1024 }).notNull().default(""),
+  deploymentTarget: varchar("deploymentTarget", { length: 32 }).notNull().default(""),
+  deploymentCommit: varchar("deploymentCommit", { length: 120 }).notNull().default(""),
+  deploymentMessage: varchar("deploymentMessage", { length: 300 }).notNull().default(""),
+  deployedAt: timestamp("deployedAt"),
+  /** JSON array of the newest deployments, newest first. */
+  deployments: longtext("deployments"),
+  detail: varchar("detail", { length: 300 }).notNull().default(""),
+}, table => ({
+  monitorIndex: index("project_infra_snapshots_monitor_idx").on(table.monitorId, table.id),
+  workspaceIndex: index("project_infra_snapshots_workspace_idx").on(table.workspaceId, table.capturedAt),
+}));
+
 /* ------------------------------------------------------------------ */
 /* AI news desk                                                        */
 /* ------------------------------------------------------------------ */

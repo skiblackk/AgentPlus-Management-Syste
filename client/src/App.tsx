@@ -21,6 +21,7 @@ import People from "./business/pages/People";
 import ProjectDetail from "./business/pages/ProjectDetail";
 import Projects from "./business/pages/Projects";
 import Monitor from "./business/pages/Monitor";
+import MonitorDetail from "./business/pages/MonitorDetail";
 import Reports from "./business/pages/Reports";
 import Research from "./business/pages/Research";
 import AiNews from "./business/pages/AiNews";
@@ -49,6 +50,7 @@ function Router() {
       <Route path="/projects"><Shell><Projects /></Shell></Route>
       <Route path="/projects/:id"><Shell><ProjectDetail /></Shell></Route>
       <Route path="/monitor"><Shell><Monitor /></Shell></Route>
+      <Route path="/monitor/:id"><Shell><MonitorDetail /></Shell></Route>
       <Route path="/departments"><Shell><Departments /></Shell></Route>
       <Route path="/employees"><Shell><Employees /></Shell></Route>
       <Route path="/tasks"><Shell><Tasks /></Shell></Route>

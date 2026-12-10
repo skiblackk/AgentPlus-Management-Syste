@@ -38,6 +38,8 @@ import { paymentProblem } from "./financeRules";
 import { invoiceDeleteProblem, invoiceLinkProblem, invoiceReassignProblem, repriceProblem } from "./invoiceRules";
 import { accessChangeProblem, roleChangeProblem } from "./teamRules";
 import { ensureWebsiteEventsTable } from "./website";
+import { readLatestSnapshots } from "./infraStore";
+import { vercelConfigured } from "./vercelClient";
 import { ensureSiteSchema } from "./siteHistory";
 
 /* ------------------------------------------------------------------ */
@@ -812,6 +814,10 @@ export const businessRouter = router({
         .where(eq(projectMonitors.workspaceId, workspace.id)),
     ]);
 
+    // Deployment state comes from the stored Vercel snapshots, never a Vercel call per page view.
+    // Without a token the read is skipped entirely, so an unconnected install pays nothing for it.
+    const deploymentSnapshots = vercelConfigured() ? await readLatestSnapshots(db, workspace.id) : new Map();
+
     const showFinance = has(access, "finance");
     const income = receivedIncome(txs);
     const expenses = recordedExpenses(txs);
@@ -866,8 +872,21 @@ export const businessRouter = router({
     /* ---------------- infrastructure ---------------- */
 
     const activeMonitors = monitorRows.filter(monitor => monitor.active);
+    const deploymentOf = (monitorId: number) => {
+      const snapshot = deploymentSnapshots.get(monitorId);
+      if (!snapshot || !snapshot.deploymentState) return null;
+      return {
+        state: snapshot.deploymentState,
+        url: snapshot.deploymentUrl || null,
+        target: snapshot.deploymentTarget || null,
+        commit: snapshot.deploymentCommit || null,
+        message: snapshot.deploymentMessage || null,
+        capturedAt: snapshot.capturedAt.toISOString(),
+      };
+    };
     const monitorState = activeMonitors.map(monitor => ({
       monitor: { id: monitor.id, name: monitor.name, url: monitor.url },
+      deployment: deploymentOf(monitor.id),
       latest: monitor.checkedAt
         ? {
             ok: Boolean(monitor.ok),
@@ -977,7 +996,18 @@ export const businessRouter = router({
         severity: row.down ? "critical" : "warning",
         title: `${row.name} needs attention`,
         detail: row.reason,
-        link: "/monitor",
+        link: `/monitor/${row.id}`,
+      });
+    }
+    // A failed deployment outranks a slow answer: the site may still be serving an old build.
+    for (const row of monitorState) {
+      if (row.deployment?.state !== "ERROR") continue;
+      alerts.push({
+        id: `deployment-${row.monitor.id}`,
+        severity: "critical",
+        title: `${row.monitor.name} has a failed deployment`,
+        detail: row.deployment.message ? `Newest deployment failed: ${row.deployment.message}` : "The newest Vercel deployment ended in ERROR.",
+        link: `/monitor/${row.monitor.id}`,
       });
     }
     // Money alerts are only built for members who may see finance figures.
@@ -1053,9 +1083,18 @@ export const businessRouter = router({
           : null,
         lastCheckedAt: lastCheckedAt ? lastCheckedAt.toISOString() : null,
         attention,
-        // The Vercel connection is not configured, so these stay unavailable rather than invented.
-        cpuAvailable: false,
-        deploymentsAvailable: false,
+        deployments: monitorState
+          .filter(row => row.deployment !== null)
+          .map(row => ({
+            monitorId: row.monitor.id,
+            name: row.monitor.name,
+            state: row.deployment!.state,
+            url: row.deployment!.url,
+            target: row.deployment!.target,
+            commit: row.deployment!.commit,
+            capturedAt: row.deployment!.capturedAt,
+          }))
+          .slice(0, 6),
       },
       insights: {
         overdueInvoices: showFinance
