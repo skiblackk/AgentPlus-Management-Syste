@@ -775,41 +775,41 @@ export const businessRouter = router({
   dashboard: protectedProcedure.query(async ({ ctx }) => {
     const { db, workspace, role, access } = await actor(ctx);
     await ensureSiteSchema(db);
-    const [txs, docs, clientRows, projectRows, serviceRows, recent, monitorRows, checkRows, unreadRows] = await Promise.all([
+    const [txs, docs, clientRows, projectRows, serviceRows, recent, monitorRows] = await Promise.all([
       loadTransactions(db, workspace.id),
       loadDocuments(db, workspace.id),
       db.select().from(clients).where(eq(clients.workspaceId, workspace.id)),
       db.select().from(projects).where(eq(projects.workspaceId, workspace.id)),
       db.select().from(services).where(eq(services.workspaceId, workspace.id)),
       db.select().from(activities).where(eq(activities.workspaceId, workspace.id)).orderBy(desc(activities.id)).limit(12),
-      // Infrastructure: the monitor's own probes, newest first, capped so the dashboard stays cheap.
-      db
-        .select({ id: projectMonitors.id, name: projectMonitors.name, url: projectMonitors.url, active: projectMonitors.active })
-        .from(projectMonitors)
-        .where(eq(projectMonitors.workspaceId, workspace.id)),
+      // Infrastructure in one read: each monitor with only its newest probe, so no check history is shipped.
+      // TiDB rejects a subquery in a join condition, so the newest id per monitor comes from a grouped table.
       db
         .select({
-          monitorId: projectMonitorChecks.monitorId,
+          id: projectMonitors.id,
+          name: projectMonitors.name,
+          url: projectMonitors.url,
+          active: projectMonitors.active,
           ok: projectMonitorChecks.ok,
           latencyMs: projectMonitorChecks.latencyMs,
           detail: projectMonitorChecks.detail,
           checkedAt: projectMonitorChecks.checkedAt,
         })
-        .from(projectMonitorChecks)
-        .where(eq(projectMonitorChecks.workspaceId, workspace.id))
-        .orderBy(desc(projectMonitorChecks.id))
-        .limit(200),
-      // Only the caller's own unread items, so the count matches the bell.
-      db
-        .select({ id: businessNotifications.id })
-        .from(businessNotifications)
-        .where(
-          and(
-            eq(businessNotifications.workspaceId, workspace.id),
-            isNull(businessNotifications.readAt),
-            or(isNull(businessNotifications.recipientUserId), eq(businessNotifications.recipientUserId, ctx.user!.id))
-          )
-        ),
+        .from(projectMonitors)
+        .leftJoin(
+          db
+            .select({
+              monitorId: projectMonitorChecks.monitorId,
+              lastId: sql<number>`max(${projectMonitorChecks.id})`.as("lastId"),
+            })
+            .from(projectMonitorChecks)
+            .where(eq(projectMonitorChecks.workspaceId, workspace.id))
+            .groupBy(projectMonitorChecks.monitorId)
+            .as("latestCheck"),
+          eq(projectMonitors.id, sql`latestCheck.monitorId`)
+        )
+        .leftJoin(projectMonitorChecks, eq(projectMonitorChecks.id, sql`latestCheck.lastId`))
+        .where(eq(projectMonitors.workspaceId, workspace.id)),
     ]);
 
     const showFinance = has(access, "finance");
@@ -866,11 +866,17 @@ export const businessRouter = router({
     /* ---------------- infrastructure ---------------- */
 
     const activeMonitors = monitorRows.filter(monitor => monitor.active);
-    const latestCheck = new Map<number, (typeof checkRows)[number]>();
-    for (const check of checkRows) {
-      if (!latestCheck.has(check.monitorId)) latestCheck.set(check.monitorId, check);
-    }
-    const monitorState = activeMonitors.map(monitor => ({ monitor, latest: latestCheck.get(monitor.id) ?? null }));
+    const monitorState = activeMonitors.map(monitor => ({
+      monitor: { id: monitor.id, name: monitor.name, url: monitor.url },
+      latest: monitor.checkedAt
+        ? {
+            ok: Boolean(monitor.ok),
+            latencyMs: monitor.latencyMs ?? 0,
+            detail: monitor.detail,
+            checkedAt: monitor.checkedAt,
+          }
+        : null,
+    }));
     const up = monitorState.filter(row => row.latest?.ok).length;
     const down = monitorState.filter(row => row.latest && !row.latest.ok).length;
     const unknown = monitorState.length - up - down;
@@ -1061,7 +1067,6 @@ export const businessRouter = router({
         topOutstanding: showFinance ? topOutstanding : [],
         expenseChange: showFinance ? expenseChange : null,
         dueSoon,
-        unreadNotifications: unreadRows.length,
       },
       alerts,
       hasData: {
