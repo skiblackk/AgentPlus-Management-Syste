@@ -1,7 +1,7 @@
-import { Activity, ExternalLink, Globe2, ShieldCheck, ShoppingBag, UserPlus, Users } from "lucide-react";
-import { Link } from "wouter";
+import { Activity, ExternalLink, Globe2, Headphones, ShieldCheck, ShoppingBag, UserPlus, Users } from "lucide-react";
+>>>>>>> 4665f21 (Display Retell conversation leads)
 import { trpc } from "@/lib/trpc";
-import { Card, Empty, Loading, PageHeader } from "../ui";
+import { Card, Empty, Loading, PageHeader, StatusBadge } from "../ui";
 import { countryLabel } from "../format";
 import { SiteAdminHistory } from "../SiteAdminHistory";
 
@@ -15,6 +15,7 @@ export default function Website() {
 
   const rows = events.data ?? [];
   const counts = rows.reduce<Record<string, number>>((all, row) => ({ ...all, [row.eventType]: (all[row.eventType] ?? 0) + 1 }), {});
+  const voiceLeads = rows.filter(row => row.eventType === "order" && row.source === "retell-voice");
   const countries = rows.reduce<Record<string, number>>((all, row) => (row.country ? { ...all, [row.country]: (all[row.country] ?? 0) + 1 } : all), {});
   const ranked = Object.entries(countries).sort((a, b) => b[1] - a[1]);
   const unknown = rows.filter(row => !row.country).length;
@@ -58,6 +59,11 @@ export default function Website() {
             <div className="bx-stat-note">Newsletter sign-ups</div>
           </article>
           <article className="bx-stat">
+            <div className="bx-stat-label"><Headphones size={13} /> Retell leads</div>
+            <div className="bx-stat-value">{voiceLeads.length}</div>
+            <div className="bx-stat-note">Transcript-backed conversations</div>
+          </article>
+          <article className="bx-stat">
             <div className="bx-stat-label"><Globe2 size={13} /> Countries</div>
             <div className="bx-stat-value">{siteCountries}</div>
             <div className="bx-stat-note">{siteCountries === 0 ? "No country reported yet" : `Top: ${countryLabel(site?.countries?.[0]?.country ?? "")} (${site?.countries?.[0]?.count ?? 0})`}</div>
@@ -83,6 +89,11 @@ export default function Website() {
             <div className="bx-stat-note">Newsletter sign-ups</div>
           </article>
           <article className="bx-stat">
+            <div className="bx-stat-label"><Headphones size={13} /> Retell leads</div>
+            <div className="bx-stat-value">{voiceLeads.length}</div>
+            <div className="bx-stat-note">Transcript-backed conversations</div>
+          </article>
+          <article className="bx-stat">
             <div className="bx-stat-label"><Globe2 size={13} /> Countries</div>
             <div className="bx-stat-value">{ranked.length}</div>
             <div className="bx-stat-note">{ranked.length === 0 ? "No country reported yet" : `Top: ${countryLabel(ranked[0][0])} (${ranked[0][1]})`}</div>
@@ -103,6 +114,8 @@ export default function Website() {
           </div>
         </Card>
       )}
+
+      {voiceLeads.length > 0 && <section className="bx-section"><div className="bx-section-heading"><div><span className="bx-eyebrow">Retell AI</span><h2>Conversation leads</h2></div><span className="bx-muted">Live transcript webhook intake</span></div><div className="bx-card-grid">{voiceLeads.slice(0, 6).map(row => { const payload = (row.payload ?? {}) as Record<string, unknown>; const transcript = String(payload.transcript || payload.customerRequest || ""); const summary = String(payload.leadSummary || row.summary || ""); return <article className="bx-card" key={`voice-${row.id}`}><div className="bx-card-top"><StatusBadge status={row.status || "new"} label={row.status === "lead-review" ? "Lead review" : "New voice lead"} /><small>{new Date(row.occurredAt).toLocaleString("en-KE", { dateStyle: "medium", timeStyle: "short" })}</small></div><h3>{row.name || row.email || "Voice caller"}</h3><p className="bx-muted">{row.email || row.phone || "Contact details not provided"} · {row.service || "AgentPlusAI voice inquiry"}</p>{summary && <p><b>Summary:</b> {summary}</p>}<details><summary>View transcript and requirements</summary><p className="bx-transcript">{transcript || "Transcript is not available yet; Retell may send a later transcript update."}</p></details></article>})}</div></section>}
 
       <Card flush>
         {rows.length === 0 ? (
