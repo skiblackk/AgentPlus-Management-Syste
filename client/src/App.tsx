@@ -1,8 +1,8 @@
 import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import NotFound from "@/pages/NotFound";
-import { Suspense, lazy } from "react";
-import { Redirect, Route, Switch } from "wouter";
+import { Suspense, lazy, type ComponentType, type LazyExoticComponent } from "react";
+import { Redirect, Route, Switch, useLocation } from "wouter";
 import ErrorBoundary from "./components/ErrorBoundary";
 import { ThemeProvider } from "./contexts/ThemeContext";
 import Home from "./pages/Home";
@@ -40,8 +40,41 @@ const Team = lazy(() => import("./business/pages/Team"));
 const Integrations = lazy(() => import("./business/pages/Integrations"));
 const Website = lazy(() => import("./business/pages/Website"));
 
-function Shell({ children }: { children: React.ReactNode }) {
-  return <AppShell>{children}</AppShell>;
+type LazyPage = LazyExoticComponent<ComponentType>;
+
+/** One table for the workspace: it renders the routes and it tells the router what belongs to the shell. */
+const PAGES: { path: string; page: LazyPage }[] = [
+  { path: "/dashboard", page: Dashboard },
+  { path: "/people", page: People },
+  { path: "/research", page: Research },
+  { path: "/news", page: AiNews },
+  { path: "/messages", page: Messages },
+  { path: "/clients", page: Clients },
+  { path: "/clients/:id", page: ClientDetail },
+  { path: "/projects", page: Projects },
+  { path: "/projects/:id", page: ProjectDetail },
+  { path: "/monitor", page: Monitor },
+  { path: "/monitor/:id", page: MonitorDetail },
+  { path: "/departments", page: Departments },
+  { path: "/employees", page: Employees },
+  { path: "/tasks", page: Tasks },
+  { path: "/hr-reports", page: HRReports },
+  { path: "/finance", page: Finance },
+  { path: "/documents", page: Documents },
+  { path: "/services", page: Services },
+  { path: "/reports", page: Reports },
+  { path: "/team", page: Team },
+  { path: "/integrations", page: Integrations },
+  { path: "/website", page: Website },
+  { path: "/assistant", page: Assistant },
+  { path: "/admin", page: Admin },
+];
+
+/** "/clients/:id" belongs to "/clients", so a detail page keeps the shell too. */
+const SHELL_PREFIXES = PAGES.map(entry => entry.path.replace(/\/:.*$/, ""));
+
+function isShellPath(location: string) {
+  return SHELL_PREFIXES.some(prefix => location === prefix || location.startsWith(`${prefix}/`));
 }
 
 /** Shown while a page file downloads. It sits inside the workspace, so the menu stays usable. */
@@ -53,44 +86,40 @@ function PageLoading() {
   );
 }
 
-function Router() {
+/**
+ * The shell wraps the switch, not each page. React keeps one AppShell for every workspace
+ * address, so moving between pages no longer rebuilds the sidebar and no longer repeats the
+ * session and notification queries. Only the page area waits for its file.
+ */
+function Workspace() {
   return (
-    <Suspense fallback={<PageLoading />}>
-      <Switch>
-        <Route path="/" component={Home} />
-        {/* The sign-in screen lives at the root; these paths are kept so a bookmark or a
-            typed address lands on it instead of the not-found page. */}
-        <Route path="/login" component={Home} />
-        <Route path="/signin" component={Home} />
-        <Route path="/dashboard"><Shell><Dashboard /></Shell></Route>
-        <Route path="/people"><Shell><People /></Shell></Route>
-        <Route path="/research"><Shell><Research /></Shell></Route>
-        <Route path="/news"><Shell><AiNews /></Shell></Route>
-        <Route path="/messages"><Shell><Messages /></Shell></Route>
-        <Route path="/clients"><Shell><Clients /></Shell></Route>
-        <Route path="/clients/:id"><Shell><ClientDetail /></Shell></Route>
-        <Route path="/projects"><Shell><Projects /></Shell></Route>
-        <Route path="/projects/:id"><Shell><ProjectDetail /></Shell></Route>
-        <Route path="/monitor"><Shell><Monitor /></Shell></Route>
-        <Route path="/monitor/:id"><Shell><MonitorDetail /></Shell></Route>
-        <Route path="/departments"><Shell><Departments /></Shell></Route>
-        <Route path="/employees"><Shell><Employees /></Shell></Route>
-        <Route path="/tasks"><Shell><Tasks /></Shell></Route>
-        <Route path="/hr-reports"><Shell><HRReports /></Shell></Route>
-        <Route path="/finance"><Shell><Finance /></Shell></Route>
-        <Route path="/documents"><Shell><Documents /></Shell></Route>
-        <Route path="/invoices"><Redirect to="/documents" /></Route>
-        <Route path="/services"><Shell><Services /></Shell></Route>
-        <Route path="/reports"><Shell><Reports /></Shell></Route>
-        <Route path="/team"><Shell><Team /></Shell></Route>
-        <Route path="/integrations"><Shell><Integrations /></Shell></Route>
-        <Route path="/website"><Shell><Website /></Shell></Route>
-        <Route path="/assistant"><Shell><Assistant /></Shell></Route>
-        <Route path="/admin"><Shell><Admin /></Shell></Route>
-        <Route path="/404" component={NotFound} />
-        <Route component={NotFound} />
-      </Switch>
-    </Suspense>
+    <AppShell>
+      <Suspense fallback={<PageLoading />}>
+        <Switch>
+          {PAGES.map(entry => (
+            <Route key={entry.path} path={entry.path} component={entry.page} />
+          ))}
+          <Route component={NotFound} />
+        </Switch>
+      </Suspense>
+    </AppShell>
+  );
+}
+
+function Router() {
+  const [location] = useLocation();
+  if (isShellPath(location)) return <Workspace />;
+  return (
+    <Switch>
+      <Route path="/" component={Home} />
+      {/* The sign-in screen lives at the root; these paths are kept so a bookmark or a
+          typed address lands on it instead of the not-found page. */}
+      <Route path="/login" component={Home} />
+      <Route path="/signin" component={Home} />
+      <Route path="/invoices"><Redirect to="/documents" /></Route>
+      <Route path="/404" component={NotFound} />
+      <Route component={NotFound} />
+    </Switch>
   );
 }
 
