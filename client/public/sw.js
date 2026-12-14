@@ -1,5 +1,5 @@
 // Bump this name on a release so every browser drops cached shell files from before it.
-const CACHE = "agentplus-shell-v5";
+const CACHE = "agentplus-shell-v6";
 const SHELL = ["/", "/index.html", "/agentsplus-mark.svg", "/icon-192.png", "/icon-512.png", "/badge-72.png", "/manifest.json"];
 // Android and Chrome only draw notification images that are real PNGs at the size they expect.
 const NOTIFICATION_ICON = "/icon-192.png";
@@ -24,11 +24,9 @@ self.addEventListener("fetch", event => {
   if (req.method !== "GET") return;
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
-  // Keep API and tRPC calls live; never serve them from cache.
-  if (url.pathname.startsWith("/api/")) {
-    event.respondWith(fetch(req).catch(() => caches.match(req)));
-    return;
-  }
+  // Keep API and tRPC calls live. A stored answer would be wrong here, and an empty cache entry
+  // turned a failed call into the bare browser error "Failed to fetch".
+  if (url.pathname.startsWith("/api/")) return;
   // Navigation: network first, fall back to cached shell.
   if (req.mode === "navigate") {
     event.respondWith(

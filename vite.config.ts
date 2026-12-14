@@ -41,6 +41,19 @@ export default defineConfig({
   build: {
     outDir: path.resolve(import.meta.dirname, "dist/public"),
     emptyOutDir: true,
+    rollupOptions: {
+      output: {
+        // React and the query stack barely change between releases, so they get their own
+        // long-lived files. A new app release then only replaces the small app file, and the
+        // browser can download the two in parallel.
+        manualChunks(id: string) {
+          if (!id.includes("node_modules")) return undefined;
+          if (/[\\/]node_modules[\\/](react|react-dom|scheduler)[\\/]/.test(id)) return "vendor-react";
+          if (/[\\/]node_modules[\\/](@tanstack|@trpc|superjson)[\\/]/.test(id)) return "vendor-data";
+          return undefined;
+        },
+      },
+    },
   },
   server: {
     host: true,

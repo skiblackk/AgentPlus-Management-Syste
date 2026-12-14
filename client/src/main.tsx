@@ -32,6 +32,23 @@ const redirectToLoginIfUnauthorized = (error: unknown) => {
   goToSignIn();
 };
 
+// A laptop that sleeps, or a phone that changes network, leaves open requests dead with no way
+// back: the browser reports "Failed to fetch" and the page keeps that error until a reload.
+// When the tab comes back or the network returns, only the failed queries are asked again.
+const retryFailedQueries = () => {
+  void queryClient.refetchQueries({
+    type: "active",
+    predicate: query => query.state.status === "error",
+  });
+};
+
+if (typeof window !== "undefined") {
+  window.addEventListener("online", retryFailedQueries);
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") retryFailedQueries();
+  });
+}
+
 queryClient.getQueryCache().subscribe(event => {
   if (event.type === "updated" && event.action.type === "error") {
     const error = event.query.state.error;
@@ -77,6 +94,13 @@ const trpcClient = trpc.createClient({
         return globalThis.fetch(input, {
           ...(init ?? {}),
           credentials: "include",
+        }).catch(error => {
+          // The browser's own words for this are "Failed to fetch" or "Load failed". Say what
+          // happened and what the app will do about it, so the reader knows it is not their fault.
+          if (error instanceof Error && /failed to fetch|load failed|network/i.test(error.message)) {
+            throw new Error("The server could not be reached. Check your connection — the page will try again when you are back online.");
+          }
+          throw error;
         });
       },
     }),
