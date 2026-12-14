@@ -96,6 +96,38 @@ export async function readBridgeSummary(days = 7): Promise<BridgeSummary> {
   }
 }
 
+/**
+ * The monitor screen asks for the bridge on every visit. BKM is another service, so the
+ * answer is kept for half a minute and shared between callers instead of being fetched
+ * again for each open tab.
+ */
+const BRIDGE_TTL_MS = 30_000;
+let bridgeCache: { at: number; value: BridgeStatus } | null = null;
+let bridgeInFlight: Promise<BridgeStatus> | null = null;
+
+async function readBridgeStatus(): Promise<BridgeStatus> {
+  const baseUrl = bridgeBaseUrl();
+  if (!bridgeConfigured()) {
+    return {
+      configured: false,
+      reachable: false,
+      baseUrl,
+      message: "Add BKM_BRIDGE_KEY to this deployment to connect the two systems.",
+    };
+  }
+  try {
+    const summary = await readBridgeSummary();
+    return { configured: true, reachable: true, baseUrl, summary };
+  } catch (error) {
+    return {
+      configured: true,
+      reachable: false,
+      baseUrl,
+      message: error instanceof Error ? error.message : "The BKM bridge could not be reached.",
+    };
+  }
+}
+
 export const bkmRouter = router({
   /**
    * The state of the bridge. A status, not an error: the monitor screen already
@@ -109,25 +141,16 @@ export const bkmRouter = router({
         message: "You do not have access to the project monitor. Ask an owner or admin to grant it for you.",
       });
     }
-    const baseUrl = bridgeBaseUrl();
-    if (!bridgeConfigured()) {
-      return {
-        configured: false,
-        reachable: false,
-        baseUrl,
-        message: "Add BKM_BRIDGE_KEY to this deployment to connect the two systems.",
-      };
-    }
-    try {
-      const summary = await readBridgeSummary();
-      return { configured: true, reachable: true, baseUrl, summary };
-    } catch (error) {
-      return {
-        configured: true,
-        reachable: false,
-        baseUrl,
-        message: error instanceof Error ? error.message : "The BKM bridge could not be reached.",
-      };
-    }
+    if (bridgeCache && Date.now() - bridgeCache.at < BRIDGE_TTL_MS) return bridgeCache.value;
+    if (bridgeInFlight) return bridgeInFlight;
+    bridgeInFlight = readBridgeStatus()
+      .then(value => {
+        bridgeCache = { at: Date.now(), value };
+        return value;
+      })
+      .finally(() => {
+        bridgeInFlight = null;
+      });
+    return bridgeInFlight;
   }),
 });

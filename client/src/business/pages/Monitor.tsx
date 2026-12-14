@@ -147,8 +147,16 @@ export default function Monitor() {
   // Probe once when the page opens, then only when the person asks for it.
   const probed = useRef(false);
   useEffect(() => {
-    if (!overview.data || probed.current || overview.data.monitors.length === 0) return;
+    const data = overview.data;
+    if (!data || probed.current || data.monitors.length === 0) return;
     probed.current = true;
+    // A check from the last five minutes is still current. Probing again on every visit
+    // cost one request and one write per site for a page that had just been read.
+    const newest = data.monitors.reduce((latest, monitor) => {
+      const at = monitor.summary.lastCheckedAt ? Date.parse(monitor.summary.lastCheckedAt) : 0;
+      return Math.max(latest, Number.isFinite(at) ? at : 0);
+    }, 0);
+    if (newest > 0 && Date.now() - newest < 5 * 60_000) return;
     check.mutate({});
   }, [overview.data]);
 

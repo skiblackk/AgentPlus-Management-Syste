@@ -135,12 +135,20 @@ export async function ensureWebsiteEventsTable(db: Awaited<ReturnType<typeof imp
     KEY website_events_workspace_date_idx (workspaceId, occurredAt),
     KEY website_events_workspace_type_idx (workspaceId, eventType, occurredAt)
   )`));
-  for (const column of ["country varchar(56)", "region varchar(120)", "city varchar(120)"]) {
-    try {
-      await db.execute(sql.raw(`ALTER TABLE websiteEvents ADD COLUMN ${column}`));
-    } catch {
-      // The column already exists on an older table.
-    }
+  // Ask which columns exist once, instead of sending three changes that fail on every
+  // cold start. A failed statement still costs a round trip and database work.
+  const [columnRows] = (await db.execute(sql`
+    SELECT LOWER(COLUMN_NAME) AS name FROM information_schema.COLUMNS
+    WHERE LOWER(TABLE_SCHEMA) = LOWER(DATABASE()) AND LOWER(TABLE_NAME) = 'websiteevents'
+  `)) as unknown as [Array<{ name: string }>];
+  const present = new Set((columnRows ?? []).map(row => String(row.name)));
+  for (const column of [
+    { name: "country", sql: "country varchar(56)" },
+    { name: "region", sql: "region varchar(120)" },
+    { name: "city", sql: "city varchar(120)" },
+  ]) {
+    if (present.has(column.name)) continue;
+    await db.execute(sql.raw(`ALTER TABLE websiteEvents ADD COLUMN ${column.sql}`));
   }
   websiteSchemaReady = true;
 }

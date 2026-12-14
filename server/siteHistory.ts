@@ -82,7 +82,7 @@ async function siteRequest(path: string, init: RequestInit): Promise<{ status: n
     return { status: response.status, body };
   } catch (error) {
     if (error instanceof Error && error.name === "AbortError") {
-      throw new Error(`The public site did not answer ${path} within ten seconds.`);
+      throw new Error(`The public site did not answer ${path} within ${Math.round(TIMEOUT_MS / 1000)} seconds.`);
     }
     throw new Error(`The public site could not be reached for ${path}.`);
   } finally {
@@ -106,7 +106,30 @@ export type SiteStatus = {
   detail: string | null;
 };
 
+/**
+ * The status card is a live call to another site, so it is kept for a minute and shared
+ * between callers. Without this, every visit to the Website or Integrations screen paid
+ * the full round trip, and a slow site held the screen for up to eight seconds.
+ */
+const STATUS_TTL_MS = 60_000;
+let statusCache: { at: number; value: SiteStatus } | null = null;
+let statusInFlight: Promise<SiteStatus> | null = null;
+
 export async function readSiteStatus(): Promise<SiteStatus> {
+  if (statusCache && Date.now() - statusCache.at < STATUS_TTL_MS) return statusCache.value;
+  if (statusInFlight) return statusInFlight;
+  statusInFlight = readSiteStatusFresh()
+    .then(value => {
+      statusCache = { at: Date.now(), value };
+      return value;
+    })
+    .finally(() => {
+      statusInFlight = null;
+    });
+  return statusInFlight;
+}
+
+async function readSiteStatusFresh(): Promise<SiteStatus> {
   const siteUrl = siteBaseUrl();
   const checkedAt = new Date();
   try {
@@ -593,17 +616,21 @@ export async function ensureSiteSchema(db: Db) {
     UNIQUE KEY site_history_workspace_external_uq (workspaceId, kind, externalId),
     KEY site_history_workspace_date_idx (workspaceId, occurredAt)
   )`));
+  // Ask which columns exist once, instead of sending four changes that fail on every
+  // cold start. A failed statement still costs a round trip and database work.
+  const [columnRows] = (await db.execute(sql`
+    SELECT LOWER(COLUMN_NAME) AS name FROM information_schema.COLUMNS
+    WHERE LOWER(TABLE_SCHEMA) = LOWER(DATABASE()) AND LOWER(TABLE_NAME) = 'workspaces'
+  `)) as unknown as [Array<{ name: string }>];
+  const present = new Set((columnRows ?? []).map(row => String(row.name)));
   for (const column of [
-    "revenueMinor int NOT NULL DEFAULT 0",
-    "revenueCurrency varchar(3) NOT NULL DEFAULT 'USD'",
-    "revenueAsOf varchar(10) NULL",
-    "revenueNote varchar(200) NULL",
+    { name: "revenueminor", sql: "revenueMinor int NOT NULL DEFAULT 0" },
+    { name: "revenuecurrency", sql: "revenueCurrency varchar(3) NOT NULL DEFAULT 'USD'" },
+    { name: "revenueasof", sql: "revenueAsOf varchar(10) NULL" },
+    { name: "revenuenote", sql: "revenueNote varchar(200) NULL" },
   ]) {
-    try {
-      await db.execute(sql.raw(`ALTER TABLE workspaces ADD COLUMN ${column}`));
-    } catch {
-      // The column already exists on an older table.
-    }
+    if (present.has(column.name)) continue;
+    await db.execute(sql.raw(`ALTER TABLE workspaces ADD COLUMN ${column.sql}`));
   }
   siteSchemaReady = true;
 }

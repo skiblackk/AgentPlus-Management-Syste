@@ -897,19 +897,22 @@ export const businessRouter = router({
           }
         : null,
     }));
-    const up = monitorState.filter(row => row.latest?.ok).length;
-    const down = monitorState.filter(row => row.latest && !row.latest.ok).length;
+    // A check older than a day says nothing about the site now, so it is not counted as
+    // operational. Otherwise the same monitor showed as both up and needing attention.
+    const staleBefore = Date.now() - 24 * 60 * 60 * 1000;
+    const fresh = (row: (typeof monitorState)[number]) =>
+      Boolean(row.latest) && new Date(row.latest!.checkedAt).getTime() >= staleBefore;
+    const up = monitorState.filter(row => fresh(row) && row.latest!.ok).length;
+    const down = monitorState.filter(row => fresh(row) && !row.latest!.ok).length;
     const unknown = monitorState.length - up - down;
     const latencies = monitorState
-      .map(row => row.latest)
-      .filter((row): row is NonNullable<typeof row> => Boolean(row?.ok))
-      .map(row => row.latencyMs);
+      .filter(row => fresh(row) && row.latest!.ok)
+      .map(row => row.latest!.latencyMs);
     const lastCheckedAt =
       monitorState
         .map(row => row.latest?.checkedAt)
         .filter((value): value is Date => Boolean(value))
         .sort((a, b) => b.getTime() - a.getTime())[0] ?? null;
-    const staleBefore = Date.now() - 24 * 60 * 60 * 1000;
     const attention = monitorState
       .filter(row => !row.latest || !row.latest.ok || new Date(row.latest.checkedAt).getTime() < staleBefore)
       .map(row => ({

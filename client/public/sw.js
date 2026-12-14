@@ -1,4 +1,5 @@
-const CACHE = "agentplus-shell-v4";
+// Bump this name on a release so every browser drops cached shell files from before it.
+const CACHE = "agentplus-shell-v5";
 const SHELL = ["/", "/index.html", "/agentsplus-mark.svg", "/icon-192.png", "/icon-512.png", "/badge-72.png", "/manifest.json"];
 // Android and Chrome only draw notification images that are real PNGs at the size they expect.
 const NOTIFICATION_ICON = "/icon-192.png";

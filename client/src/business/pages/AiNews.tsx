@@ -55,6 +55,11 @@ export default function AiNews() {
         setLimitNote(error.message);
         setQueue([]);
         if (!autoInFlight.current) toast(error.message);
+      } else if (error.data?.code === "PRECONDITION_FAILED") {
+        // No model key on this deployment: say it once and stop asking for every story.
+        setLimitNote(error.message);
+        setQueue([]);
+        if (!autoInFlight.current) toast.error(error.message);
       } else if (!autoInFlight.current) {
         toast.error(error.message);
       }

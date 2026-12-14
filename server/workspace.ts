@@ -1,5 +1,5 @@
 import { TRPCError } from "@trpc/server";
-import { eq, sql } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { workspaceMembers, workspaces } from "../drizzle/schema";
 import { getDb } from "./db";
 
@@ -27,6 +27,12 @@ type Db = Awaited<ReturnType<typeof requireDb>>;
 
 async function sharedWorkspace(db: Db): Promise<Workspace> {
   if (workspaceCache && Date.now() - workspaceCache.at < CACHE_TTL_MS) return workspaceCache.workspace;
+  // Read first: a write on every cache miss cost a database write on a read path.
+  const [existing] = await db.select().from(workspaces).where(eq(workspaces.stableKey, SHARED_WORKSPACE_KEY)).limit(1);
+  if (existing) {
+    workspaceCache = { workspace: existing, at: Date.now() };
+    return existing;
+  }
   await db.insert(workspaces).values({ stableKey: SHARED_WORKSPACE_KEY, name: "Agentsplus", websiteUrl: "" })
     .onDuplicateKeyUpdate({ set: { stableKey: sql`${workspaces.stableKey}` } });
   const [workspace] = await db.select().from(workspaces).where(eq(workspaces.stableKey, SHARED_WORKSPACE_KEY)).limit(1);
@@ -38,6 +44,13 @@ async function sharedWorkspace(db: Db): Promise<Workspace> {
 async function enrollUser(db: Db, workspaceId: number, userId: number) {
   const enrolledAt = enrolledUsers.get(userId);
   if (enrolledAt && Date.now() - enrolledAt < CACHE_TTL_MS) return;
+  // Read first: an existing member needs no write, and this runs on every request path.
+  const [member] = await db.select({ id: workspaceMembers.id }).from(workspaceMembers)
+    .where(and(eq(workspaceMembers.workspaceId, workspaceId), eq(workspaceMembers.userId, userId))).limit(1);
+  if (member) {
+    enrolledUsers.set(userId, Date.now());
+    return;
+  }
   const [existingMember] = await db.select({ id: workspaceMembers.id }).from(workspaceMembers)
     .where(eq(workspaceMembers.workspaceId, workspaceId)).limit(1);
   await db.insert(workspaceMembers).values({ workspaceId, userId, role: existingMember ? "staff" : "owner" })

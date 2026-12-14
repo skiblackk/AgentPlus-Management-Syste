@@ -40,6 +40,10 @@ function Router() {
   return (
     <Switch>
       <Route path="/" component={Home} />
+      {/* The sign-in screen lives at the root; these paths are kept so a bookmark or a
+          typed address lands on it instead of the not-found page. */}
+      <Route path="/login" component={Home} />
+      <Route path="/signin" component={Home} />
       <Route path="/dashboard"><Shell><Dashboard /></Shell></Route>
       <Route path="/people"><Shell><People /></Shell></Route>
       <Route path="/research"><Shell><Research /></Shell></Route>
