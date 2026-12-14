@@ -41,6 +41,7 @@ import { ensureWebsiteEventsTable } from "./website";
 import { readLatestSnapshots } from "./infraStore";
 import { vercelConfigured } from "./vercelClient";
 import { ensureSiteSchema } from "./siteHistory";
+import { splitTodoText } from "./todoParser";
 
 /* ------------------------------------------------------------------ */
 /* Roles and permissions                                               */
@@ -1869,6 +1870,41 @@ export const businessRouter = router({
         const id = Number(inserted.insertId);
         await recomputeProjectProgress(db, input.projectId, workspace.id);
         return { id };
+      }),
+
+    /** Paste a paragraph or a list and create one to-do per found item. */
+    import: protectedProcedure
+      .input(z.object({ projectId: intId, text: z.string().trim().min(1).max(8000) }))
+      .mutation(async ({ ctx, input }) => {
+        const { db, workspace, userId, access } = await actor(ctx);
+        requireArea(access, "projects");
+        const [project] = await db
+          .select({ id: projects.id })
+          .from(projects)
+          .where(and(eq(projects.id, input.projectId), eq(projects.workspaceId, workspace.id)))
+          .limit(1);
+        if (!project) throw new TRPCError({ code: "NOT_FOUND", message: "Project not found" });
+        const titles = splitTodoText(input.text);
+        if (titles.length === 0) {
+          throw new TRPCError({ code: "BAD_REQUEST", message: "No to-do items were found in that text" });
+        }
+        const [last] = await db
+          .select({ maxPosition: sql<number>`COALESCE(MAX(${projectTodos.position}), 0)` })
+          .from(projectTodos)
+          .where(and(eq(projectTodos.projectId, input.projectId), eq(projectTodos.workspaceId, workspace.id)));
+        const base = Number(last?.maxPosition ?? 0);
+        await db.insert(projectTodos).values(
+          titles.map((title, index) => ({
+            projectId: input.projectId,
+            workspaceId: workspace.id,
+            title,
+            done: false,
+            position: base + index + 1,
+            createdBy: userId,
+          }))
+        );
+        await recomputeProjectProgress(db, input.projectId, workspace.id);
+        return { created: titles.length };
       }),
 
     toggle: protectedProcedure

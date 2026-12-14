@@ -65,6 +65,19 @@ export default function ProjectDetail() {
     onSuccess: async () => { setTodoTitle(""); await utils.business.projects.get.invalidate({ id: projectId }); await utils.business.projects.list.invalidate(); await todos.refetch(); },
     onError: error => toast.error(error.message),
   });
+  const [pasteOpen, setPasteOpen] = useState(false);
+  const [pasteText, setPasteText] = useState("");
+  const importTodos = trpc.business.projectTodos.import.useMutation({
+    onSuccess: async result => {
+      setPasteText("");
+      setPasteOpen(false);
+      toast.success(`${result.created} to-do${result.created === 1 ? "" : "s"} added`);
+      await utils.business.projects.get.invalidate({ id: projectId });
+      await utils.business.projects.list.invalidate();
+      await todos.refetch();
+    },
+    onError: error => toast.error(error.message),
+  });
   const toggleTodo = trpc.business.projectTodos.toggle.useMutation({
     onSuccess: async () => { await utils.business.projects.get.invalidate({ id: projectId }); await utils.business.projects.list.invalidate(); await todos.refetch(); },
     onError: error => toast.error(error.message),
@@ -227,7 +240,38 @@ export default function ProjectDetail() {
               >
                 Add
               </Button>
+              <Button
+                variant="outline"
+                onClick={() => setPasteOpen(open => !open)}
+                title="Paste a list or a paragraph and split it into to-dos"
+              >
+                Paste list
+              </Button>
             </div>
+            {pasteOpen && (
+              <div style={{ marginBottom: 10 }}>
+                <Textarea
+                  value={pasteText}
+                  onChange={event => setPasteText(event.target.value)}
+                  placeholder={"Paste your to-do list or a paragraph, for example:\nCall the client. Finish the homepage design, then send the invoice."}
+                  rows={4}
+                  autoFocus
+                />
+                <div style={{ display: "flex", gap: 8, marginTop: 8, justifyContent: "flex-end" }}>
+                  <Button variant="ghost" onClick={() => { setPasteOpen(false); setPasteText(""); }} disabled={importTodos.isPending}>
+                    Cancel
+                  </Button>
+                  <Button
+                    variant="primary"
+                    onClick={() => { if (pasteText.trim()) importTodos.mutate({ projectId, text: pasteText.trim() }); }}
+                    disabled={!pasteText.trim() || importTodos.isPending}
+                    loading={importTodos.isPending}
+                  >
+                    Add all
+                  </Button>
+                </div>
+              </div>
+            )}
             {(todos.data ?? []).length === 0 ? (
               <p className="bx-muted" style={{ fontSize: 12 }}>No to-dos yet. Add the first step and tick it when done.</p>
             ) : (
