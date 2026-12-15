@@ -40,7 +40,10 @@ export function businessDayStart(date: Date = new Date()): Date {
     hour12: false,
   }).formatToParts(date);
   const part = (type: string) => Number(parts.find(value => value.type === type)?.value ?? 0);
-  const wallClockAsUtc = Date.UTC(part("year"), part("month") - 1, part("day"), part("hour"), part("minute"), part("second"));
+  // Some Node/ICU builds report midnight as hour 24. Date.UTC turns 24 into the next day,
+  // which moves the start of the business day a full day back, so fold it to 0 first.
+  const hour = part("hour") % 24;
+  const wallClockAsUtc = Date.UTC(part("year"), part("month") - 1, part("day"), hour, part("minute"), part("second"));
   const offsetMs = Math.round((wallClockAsUtc - date.getTime()) / 1000) * 1000;
   return new Date(Date.UTC(part("year"), part("month") - 1, part("day")) - offsetMs);
 }

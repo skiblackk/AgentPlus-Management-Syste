@@ -8,10 +8,9 @@ import { Badge, Button, Empty, Input, Loading, PageHeader, Select } from "../ui"
 /**
  * The AI news desk.
  *
- * Stories are read from the world's AI newsrooms on the way in, so the list is never
- * stale by more than one refresh window. The browser asks again once a minute while
- * the page is visible — that poll is what makes a story appear within about a minute
- * of the feed carrying it, instead of hours later.
+ * Stories are read from the world's AI newsrooms on the way in. The page does not poll:
+ * the feed loads when the page opens and when the reader presses Check now, so an open
+ * tab never bills a function invocation in the background.
  */
 /** Stories one visit may explain without being asked. Kept small on purpose: a
  * free-tier model key is a small allowance, and an open tab must not drain it. */
@@ -37,10 +36,7 @@ export default function AiNews() {
 
   const feed = trpc.news.feed.useQuery(
     { q: query.trim() || undefined, source: source || undefined },
-    {
-      refetchInterval: () =>
-        typeof document !== "undefined" && document.visibilityState === "visible" ? 60_000 : false,
-    }
+    { refetchInterval: false }
   );
 
   const analyse = trpc.news.analyse.useMutation({
@@ -153,7 +149,7 @@ export default function AiNews() {
       <PageHeader
         eyebrow="AI radar"
         title="AI news"
-        description="Every AI story that matters, from newsrooms around the world, with a plain-English read on what it means for this business. Refreshes itself while this page is open."
+        description="Every AI story that matters, from newsrooms around the world, with a plain-English read on what it means for this business. Press Check now to look for new stories."
         actions={
           <>
             <span style={{ fontSize: 11.5, color: "var(--bx-faint)" }}>

@@ -5,7 +5,8 @@
   "functions": {
     "api/[...all].ts": {
       "includeFiles": "dist/vercel-api.mjs",
-      "maxDuration": 60
+      "maxDuration": 60,
+      "regions": ["hnd1"]
     }
   },
   "rewrites": [

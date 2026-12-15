@@ -9,12 +9,12 @@ import { goToSignIn } from "./const";
 import "./index.css";
 
 // Serverless billing is billed per invocation and per active-CPU second, so the browser must not
-// re-ask the API for data it already has. Sixty seconds of freshness removes the repeat requests
+// re-ask the API for data it already has. Five minutes of freshness removes the repeat requests
 // every page-to-page navigation used to trigger; writes still invalidate the queries they touch.
 const queryClient = new QueryClient({
   defaultOptions: {
     queries: {
-      staleTime: 60_000,
+      staleTime: 300_000,
       refetchOnWindowFocus: false,
       retry: 1,
     },

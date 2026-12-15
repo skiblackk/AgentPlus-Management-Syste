@@ -120,11 +120,12 @@ export default function AppShell({ children }: { children: ReactNode }) {
   const session = trpc.business.session.useQuery(undefined, { enabled: Boolean(auth.user), retry: 1 });
   const notifications = trpc.business.notifications.list.useQuery(undefined, {
     enabled: Boolean(auth.user),
-    // A visible tab checks once a minute. A hidden tab keeps its laptop alerts alive, but at a
-    // five-minute cadence: the old 30-second background poll billed 240 invocations an hour for
-    // every open laptop and was the largest source of Fluid CPU on the previous account.
+    // A visible tab checks at most every ten minutes, and a hidden tab does not poll at all:
+    // polls are a recurring bill on a serverless plan that charges per invocation and per
+    // active-CPU second. Opening the bell asks for fresh rows straight away instead.
     refetchInterval: () =>
-      typeof document !== "undefined" && document.visibilityState === "visible" ? 60_000 : 300_000,
+      typeof document !== "undefined" && document.visibilityState === "visible" ? 600_000 : false,
+    refetchIntervalInBackground: false,
   });
   const markRead = trpc.business.notifications.markRead.useMutation({
     onSuccess: () => void notifications.refetch(),
@@ -213,7 +214,8 @@ export default function AppShell({ children }: { children: ReactNode }) {
   const messagesOverview = trpc.messages.overview.useQuery(undefined, {
     enabled: Boolean(permissions?.messages),
     refetchInterval: () =>
-      typeof document !== "undefined" && document.visibilityState === "visible" ? 60_000 : 300_000,
+      typeof document !== "undefined" && document.visibilityState === "visible" ? 600_000 : false,
+    refetchIntervalInBackground: false,
     retry: false,
   });
   const unreadMessages = messagesOverview.data
@@ -516,7 +518,17 @@ export default function AppShell({ children }: { children: ReactNode }) {
             </div>
 
             <div className="bx-menu-wrap">
-              <button className="bx-icon-btn" aria-label="Notifications" onClick={() => { setNotifOpen(open => !open); setQuickOpen(false); setProfileOpen(false); }}>
+              <button
+                className="bx-icon-btn"
+                aria-label="Notifications"
+                onClick={() => {
+                  const next = !notifOpen;
+                  setNotifOpen(next);
+                  setQuickOpen(false);
+                  setProfileOpen(false);
+                  if (next) void notifications.refetch();
+                }}
+              >
                 <Bell size={17} />
                 {unread > 0 && <span className="bx-badge-count">{unread > 9 ? "9+" : unread}</span>}
               </button>
