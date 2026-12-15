@@ -120,11 +120,11 @@ export default function AppShell({ children }: { children: ReactNode }) {
   const session = trpc.business.session.useQuery(undefined, { enabled: Boolean(auth.user), retry: 1 });
   const notifications = trpc.business.notifications.list.useQuery(undefined, {
     enabled: Boolean(auth.user),
-    // A visible tab checks at most every ten minutes, and a hidden tab does not poll at all:
+    // A visible tab checks at most every thirty minutes, and a hidden tab does not poll at all:
     // polls are a recurring bill on a serverless plan that charges per invocation and per
     // active-CPU second. Opening the bell asks for fresh rows straight away instead.
     refetchInterval: () =>
-      typeof document !== "undefined" && document.visibilityState === "visible" ? 600_000 : false,
+      typeof document !== "undefined" && document.visibilityState === "visible" ? 1_800_000 : false,
     refetchIntervalInBackground: false,
   });
   const markRead = trpc.business.notifications.markRead.useMutation({
@@ -214,7 +214,7 @@ export default function AppShell({ children }: { children: ReactNode }) {
   const messagesOverview = trpc.messages.overview.useQuery(undefined, {
     enabled: Boolean(permissions?.messages),
     refetchInterval: () =>
-      typeof document !== "undefined" && document.visibilityState === "visible" ? 600_000 : false,
+      typeof document !== "undefined" && document.visibilityState === "visible" ? 1_800_000 : false,
     refetchIntervalInBackground: false,
     retry: false,
   });

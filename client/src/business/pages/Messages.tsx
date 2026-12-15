@@ -51,10 +51,10 @@ export default function Messages() {
   const utils = trpc.useUtils();
   const auth = useAuth();
   const meId = auth.user?.id ?? null;
-  // Visible-tab polling only, at most every ten minutes: a hidden tab does not poll, so an open
+  // Visible-tab polling only, at most every thirty minutes: a hidden tab does not poll, so an open
   // background tab never bills a function invocation. Sends and reads invalidate straight away.
   const overview = trpc.messages.overview.useQuery(undefined, {
-    refetchInterval: 600000,
+    refetchInterval: 1800000,
     refetchIntervalInBackground: false,
   });
   /** null means the team broadcast channel. */
