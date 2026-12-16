@@ -47,6 +47,25 @@ if (typeof window !== "undefined") {
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "visible") retryFailedQueries();
   });
+
+  // A new deploy replaces the old page files, so an open tab that still runs the old
+  // app file asks for a page file that no longer exists and fails with "Failed to fetch".
+  // Reload once to pick up the new app file instead of leaving the screen broken.
+  const reloadForNewVersion = () => {
+    try {
+      const key = "agentplus-reload-at";
+      const last = Number(sessionStorage.getItem(key) || 0);
+      if (Date.now() - last < 10_000) return;
+      sessionStorage.setItem(key, String(Date.now()));
+    } catch {
+      // sessionStorage unavailable
+    }
+    window.location.reload();
+  };
+  window.addEventListener("vite:preloadError", event => {
+    event.preventDefault();
+    reloadForNewVersion();
+  });
 }
 
 queryClient.getQueryCache().subscribe(event => {

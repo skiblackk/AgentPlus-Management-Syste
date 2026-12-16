@@ -1,5 +1,5 @@
 // Bump this name on a release so every browser drops cached shell files from before it.
-const CACHE = "agentplus-shell-v6";
+const CACHE = "agentplus-shell-v7";
 const SHELL = ["/", "/index.html", "/agentsplus-mark.svg", "/icon-192.png", "/icon-512.png", "/badge-72.png", "/manifest.json"];
 // Android and Chrome only draw notification images that are real PNGs at the size they expect.
 const NOTIFICATION_ICON = "/icon-192.png";
@@ -35,14 +35,21 @@ self.addEventListener("fetch", event => {
     return;
   }
   // Static assets: cache first.
+  // Never store or serve the HTML fallback for a script or style file: after a
+  // new deploy a missing old page file answers with index.html, which the browser
+  // reports as "Failed to fetch". Only same-type responses go into the cache.
+  const isHtml = res => (res.headers.get("content-type") || "").includes("text/html");
   event.respondWith(
-    caches.match(req).then(cached => cached || fetch(req).then(res => {
-      if (res.ok) {
-        const copy = res.clone();
-        caches.open(CACHE).then(c => c.put(req, copy));
-      }
-      return res;
-    }))
+    caches.match(req).then(cached => {
+      if (cached && !(req.destination === "script" && isHtml(cached))) return cached;
+      return fetch(req).then(res => {
+        if (res.ok && !(req.destination === "script" && isHtml(res))) {
+          const copy = res.clone();
+          caches.open(CACHE).then(c => c.put(req, copy));
+        }
+        return res;
+      });
+    })
   );
 });
 
