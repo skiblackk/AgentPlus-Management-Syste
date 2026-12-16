@@ -64,7 +64,13 @@ export default function Messages() {
   const fileInput = useRef<HTMLInputElement | null>(null);
   const thread = trpc.messages.thread.useQuery(
     { memberId: active },
-    { refetchInterval: 120000, refetchIntervalInBackground: false }
+    {
+      // A visible tab checks at most every five minutes; a hidden tab does not poll.
+      // Sending and reading refresh straight away, and the tab refreshes when it becomes visible.
+      refetchInterval: () =>
+        typeof document !== "undefined" && document.visibilityState === "visible" ? 300_000 : false,
+      refetchIntervalInBackground: false,
+    }
   );
   const log = useRef<HTMLDivElement | null>(null);
 
